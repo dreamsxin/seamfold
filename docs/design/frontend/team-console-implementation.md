@@ -2,6 +2,8 @@
 
 **状态：P1-E 评审草案。** 面向组织成员、工作区管理员、组织管理员和被分派的审批人。依据 [团队后台设计](team-console.md)、[团队 API 草案](../backend/admin-ui-interaction.md#team-api) 和 [分阶段实施方案](../implementation-plan.md)。路由、目录与切片为建议，进入实现前按 [SDD 流程](../../../AGENTS.md) 确认功能规格、设计与任务。
 
+跨端交付、依赖与联调门槛见 [团队与平台后台实施路线图](../console-implementation-roadmap.md)。
+
 ## 应用边界与代码布局
 
 建议以 React 和 TypeScript 在 `web/team-console/` 建立独立应用、构建入口和部署产物。客户域名示例为 `console.<domain>`。团队应用使用客户 OIDC 客户端、团队会话及主机限定 Cookie，访问同源 `/seamfold/api/v1/team` 与受团队会话保护的 DSH 会话网关。可与 [平台后台](platform-console-implementation.md) 共用视觉令牌和展示组件。组织上下文、角色、查询缓存、API 类型入口和路由由团队应用独立持有。视觉和键盘交互遵循 [DESIGN.md](DESIGN.md)。

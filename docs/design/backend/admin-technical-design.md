@@ -30,28 +30,7 @@ flowchart LR
 
 ## 代码布局与能力装配
 
-以下是建议目录，按交付切片逐步建立。
-
-```text
-control-plane/
-  cmd/api/                 两端 API 的装配入口
-  cmd/worker/              Worker 与控制器入口
-  internal/httpapi/team/   团队路由、校验与 DTO 映射
-  internal/httpapi/platform/
-  internal/identity/       OIDC、会话与权限契约
-  internal/workspace/      工作区、会话索引与执行分配
-  internal/operations/     操作、审批、审计与分发
-  internal/catalog/        Skill、插件与发布策略
-  internal/postgres/        PostgreSQL 实现与事务入口
-  migrations/              数据迁移
-  openapi/team.yaml
-  openapi/platform.yaml
-web/
-  team-console/
-  platform-console/
-  packages/ui/             共用令牌与无业务状态组件
-providers/                 TypeScript DSH Provider 与契约测试
-```
+仓库目录、模块归属和建立顺序统一见 [项目目录规划](../project-layout.md)。`control-plane/cmd/api/`、`cmd/worker/` 和 `cmd/migrate/` 分别装配 API、Worker 和独立迁移任务。两套后台按各自的 OpenAPI 契约构建。
 
 HTTP 层负责解析请求、调用应用能力并映射 DTO。业务模块定义各自的契约、事务范围与授权规则，具体 OIDC、存储、Kubernetes 或 DSH 接入由实现方承担。通知、数据库与 SDK 依赖在应用启动时装配。DSH Agent loop、`SessionEvent`、`ctx.skills` 和 `ctx.approval` 由原生 DSH 承载，控制面提供 SaaS 授权、分配与存储能力。职责见 [能力 Seam 设计](capability-seams.md) 和 [DSH 原生运行与恢复](agent-orchestration.md)。
 
@@ -67,16 +46,16 @@ HTTP 层负责解析请求、调用应用能力并映射 DTO。业务模块定�
 1. **接纳。** 以平台开通租户为例，`POST /tenants` 经过平台会话及权限检查。请求摘要、幂等键、租户目标状态、操作与审计在同一事务落库。需要审批时状态为 `pending_approval`；其余操作在进入 `queued` 时写入同事务的待分发记录。返回 `202` 与本端可访问的操作引用。
 2. **领取与执行。** Worker 在短事务内锁定可领取记录并登记尝试 ID 与租约，然后提交并执行外部动作。首版可用 PostgreSQL `FOR UPDATE SKIP LOCKED` 领取任务。开通和配置动作以稳定资源标识协调期望状态；资源破坏性动作须在执行前复核申请授权、审批和目标版本。状态回写校验尝试 ID 和世代，防止迟到回写覆盖结果。 [PostgreSQL SELECT][pg-select]
 3. **对账。** 服务重启后按持久化记录恢复领取和核对。已提交但未分发的任务继续处理；外部动作结果不明时先读取目标状态或走待核对流程。一次审批只能绑定对应的操作与目标版本，重复请求收敛到既有结果。详情页以轮询恢复状态，`succeeded` 以 Provider 确认完成为准。
-4. **接入 DSH。** 团队会话网关验证工作区和会话权限，按有效的核心租约绑定 DSH，再由核心绑定该工作区的 POSIX SSH 执行环境。会话网关根据当次负载分配租约，Web 应用以授权后的同源会话地址进入。WebSocket 重连重新检查权限并沿已提交游标恢复。原生工具审批路由回活动 turn 和当前写者世代；核心异常退出后，旧审批失效，已下发且结果未知的工具调用进入核对。
+4. **接入 DSH。** 团队会话网关验证工作区和会话权限，通过控制面的会话分配能力取得或查询有效租约，随后按写者世代路由到 DSH 核心。核心通过执行分配能力绑定该工作区的 POSIX SSH 环境。Web 应用使用授权后的同源会话地址。WebSocket 重连重新检查权限并沿已提交游标恢复。原生工具审批路由回活动 turn 和当前写者世代；核心异常退出后，旧审批失效，已下发且结果未知的工具调用进入核对。
 
 ## 发布、观测与验证
 
 - **联调环境。** 从固定 API 样例验证两套前端，再用真实 PostgreSQL、两个 OIDC 客户端及测试租户验证授权、RLS 和事务行为。预发布接入 DSH、控制器和 Kubernetes，回放首条交付链路。默认与自定义 API 前缀均纳入验收。
-- **发布顺序。** 迁移任务先应用兼容的结构扩展，再发布 API 和 Worker，最后独立发布两个前端。后续清理旧字段前确认消费者已迁移。回退时验证上一版前端和控制面能读取当前契约和持久化状态。
+- **发布顺序。** 迁移任务先应用兼容的结构扩展，再发布 API 和 Worker，最后独立发布两个前端。后续清理旧字段前确认消费者已迁移。回退时验证上一版前端和控制面能读取当前契约和持久化状态。迁移任务以数据库 `schema_version` 为准，发布记录关联 Git 标签、迁移目标和兼容范围。流程见 [开发、发版与迁移规则](../../../AGENTS.md)。
 - **观测。** `requestId`、`operationId` 和租约世代关联日志和审计。监控请求延迟及错误、任务排队时长、最老待分发记录、审批等待、租约接替和待核对数量。应用日志保存安全摘要。控制面健康探针与后台任务状态分别观测。
 - **上线门禁。** 验证平台 Cookie 用于团队 API、团队 Cookie 用于平台 API、组织切换时旧订阅、跨租户查询及平台内容投影等边界场景。注入重复请求、Worker 领取后退出、外部动作后回写中断、SSH 失联和过期写者，核对操作状态和审计证据。完成键盘和窄屏检查，结果写入功能 `verify-report.md`。
 
-进入功能设计前须确认 OIDC 客户端和权限矩阵、两端 OpenAPI 首批字段、会话创建与恢复入口、部署入口配置方式及审批状态转换。页面实施分别见 [团队后台实施方案](../frontend/team-console-implementation.md) 和 [平台后台实施方案](../frontend/platform-console-implementation.md)。
+技术方案获批后，先在对应功能范围内评审 API 接口与数据库设计，再进入任务拆分。首批设计确认 OIDC 客户端、权限矩阵、两端 OpenAPI、物理表及迁移边界。会话网关、部署入口和审批状态转换随对应功能完善。详见 [SaaS 设计门槛](../implementation-plan.md#saas-design-gate)。页面实施分别见 [团队后台实施方案](../frontend/team-console-implementation.md) 和 [平台后台实施方案](../frontend/platform-console-implementation.md)。
 
 [go-routing]: https://go.dev/blog/routing-enhancements
 [pgxpool]: https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool

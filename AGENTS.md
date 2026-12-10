@@ -6,20 +6,20 @@ Seamfold 是面向 DSH 兼容 Agent 的 Kubernetes 原生多租户运行时。OS
 
 运行时和 SaaS 平台均沿用 DSH 的能力 seam 设计。复用 DSH 原生契约，由部署配置装配 Provider。平台能力明确 Service Definition、Service Provider 和 Consumer，Consumer 通过契约调用。参考 [能力 Seam 设计](docs/design/backend/capability-seams.md)。
 
-架构和路线图见 [README.md](README.md)，许可证见 [LICENSE](LICENSE)。接口名称沿用 DSH 的大小写，例如 `processPath`。以下是仓库目录约定，按功能逐步建立。
+架构和路线图见 [README.md](README.md)，许可证见 [LICENSE](LICENSE)。接口名称沿用 DSH 的大小写，例如 `processPath`。以下是仓库目录约定，按功能逐步建立。完整目录、模块边界和建立顺序见 [项目目录规划](docs/design/project-layout.md)。
 
 | 路径 | 内容 |
 | --- | --- |
 | `docs/specs/<NNN>-<slug>/` | 每个功能的 SDD 产物，示例 `001-oss-workspace/` |
 | `docs/design/backend/`、`docs/design/frontend/` | 后端长期设计、前端 `DESIGN.md` |
 | `docs/adr/` | 架构决策记录 |
-| `docs/reference/` | 上游源码基线与兼容性参考 |
+| `docs/reference/`、`docs/releases/` | 上游兼容性参考、按 Git 标签归档的发布记录 |
 | `providers/` | DSH Provider 及契约测试，使用 TypeScript |
-| `control-plane/` | 独立控制面服务，使用 Go |
-| `web/` | React 租户控制台和运维视图，组件库由团队选定 |
-| `deploy/` | Kubernetes manifests，控制面配置放在 `deploy/control-plane/` |
+| `control-plane/` | Go 控制面 API、Worker、OpenAPI 和数据库迁移 |
+| `web/` | 独立的 React 团队后台与平台后台，共用基础组件 |
+| `deploy/`、`tests/e2e/` | Kubernetes 部署配置、跨组件端到端验证 |
 
-沙箱使用 gVisor 或 Kata，工作区文件存入 OSS，元数据和审计记录存入 PostgreSQL。
+P0 面向 OSS 工作区与 gVisor 沙箱。P1 的在线工作区方案须通过存储 ADR 确认。控制面元数据与审计使用 PostgreSQL。
 
 ## 2. SDD 工作流
 
@@ -30,7 +30,7 @@ Seamfold 是面向 DSH 兼容 Agent 的 Kubernetes 原生多租户运行时。OS
 | `/sdd-intent` | `intent.md`，明确目标、范围和非目标 | 必须 |
 | `/sdd-specify` | `prd.md`，以 `REQ-NNN` 标识需求，并为每条需求写明可验证的验收条件（AC），技术选型留到规划阶段 | 必须 |
 | `/sdd-plan` | `plan.md` 和适用的 `docs/adr/` 决策记录，互相链接 | 必须 |
-| `/sdd-design` | 后端变更新增 `design.md`，前端变更更新 `docs/design/frontend/DESIGN.md` 并从 `plan.md` 链接 | 必须 |
+| `/sdd-design` | 后端变更新增 `design.md`，按变更范围附 `api-design.md` 和 `database-design.md`。前端变更更新 `docs/design/frontend/DESIGN.md`。从 `plan.md` 链接适用产物 | 必须 |
 | `/sdd-tasks` | `tasks.md`，用 `TASK-NNN` 标识可独立验收的任务，并关联需求和测试 | 必须 |
 | `/sdd-implement` | 按已批任务实现代码和测试，按任务提交 | 无独立审批 |
 | `/sdd-verify` | `verify-report.md`，逐条列出 `REQ-NNN` 的验收结果和验证证据 | 必须，通过后方可合并 |
@@ -39,7 +39,7 @@ Seamfold 是面向 DSH 兼容 Agent 的 Kubernetes 原生多租户运行时。OS
 
 ## 3. 后端设计
 
-在 `docs/specs/<NNN>-<slug>/design.md` 中记录以下内容，并在实现前取得审批。
+在 `docs/specs/<NNN>-<slug>/design.md` 中记录以下内容，并在实现前取得审批。SaaS 功能在产品规格与技术方案获批后，先评审适用的 API 接口和数据库设计，再进入 `/sdd-tasks`。联审内容见 [SaaS 开工前的 API 与数据库设计](docs/design/implementation-plan.md#saas-design-gate)。
 
 - **能力边界**。列明受影响的 DSH 或平台契约、Provider、Consumer 和装配位置。记录对实际调用路径、授权和失败行为的影响。
 - **执行世界**。说明对象键、虚拟路径和沙箱挂载路径之间的映射，验证 `processPath` 与 `spawn` 的工作目录指向同一工作区。无法提供沙箱可达路径时，定义明确的错误。
@@ -94,3 +94,18 @@ Seamfold 是面向 DSH 兼容 Agent 的 Kubernetes 原生多租户运行时。OS
 - 逐条核对验收条件，记录通过或失败及证据。CI 失败须修复并重跑，全部适用门禁通过后方可合并。
 
 提交标题简短明确，沿用 `Create README.md` 一类的历史风格。大型 PR 先开 issue，并在 PR 中链接 issue、SDD 产物和验证报告。说明受影响的契约和验证结果，界面变更附截图。环境清洗、路径解析、租户路由等安全敏感变更须由第二位审阅者复核。
+
+## 8. 日常开发与发版
+
+1. 从 `main` 创建功能分支，分支名可用 `codex/<slug>`。按已批准的 `TASK-NNN` 实现与提交。同一 PR 同步更新受影响的 API 契约、数据库迁移、测试和配置说明。联调使用独立开发数据库与测试凭证。
+2. 发版前确认 CI、`verify-report.md` 和适用审阅均已通过。从已合并的提交构建发布产物。发布记录存放在 `docs/releases/<git-tag>.md`，包含 Git 标签（如 `v0.1.0`）、标签指向的构建提交号、镜像摘要、迁移目标、应用支持的 schema 版本范围、已知限制与回退步骤。构建提交确定后归档发布记录。标签继续指向实际构建的提交。
+3. 在预发布环境用同一批产物演练升级、冒烟验证和回退。生产按「数据库兼容迁移 → 控制面 API 与 Worker → 两套前端独立发布」执行。涉及 DSH 或执行环境时，按租户排空并滚动替换，验证会话恢复和工作区可见性后再扩大范围。
+4. 迁移失败或冒烟检查未通过时暂停后续发布。应用回退前确认上一版兼容已迁移的数据库结构、数据和 API。数据库恢复按发布记录中的恢复方案执行，记录结果与恢复依据。
+
+## 9. PostgreSQL 数据库迁移
+
+- **版本记录。** 在控制面数据库建立单行 `schema_version` 表，以 `PRIMARY KEY (id)` 和 `CHECK (id = 1)` 保证最多一行。`version` 为非负整数，表示最后成功提交的数据库结构版本，`updated_at` 记录提交时间。迁移任务持迁移锁确认目标应用 schema 为空后，将版本初始化为 `0`，随后按版本应用初始结构。已有应用数据但缺少版本记录时停止并核对库状态。Git 发版编号、DSH 事件格式版本和数据库迁移编号各自管理。发布记录关联 Git 标签、迁移目标和应用支持的 schema 版本范围。例如 `v0.1.0` 与 `v0.1.1` 可共用目标 `000003`，`v0.2.0` 可按顺序执行 `000004`、`000005`。滚动升级前确认迁移目标处于部署期间仍承接请求或任务的各版本兼容范围内。仅回退应用时，确认数据库实际版本处于回退版本的兼容范围内。
+- **开发与验证。** 迁移文件放在 `control-plane/migrations/`，使用连续编号，如 `000001_init.sql`。已发版的迁移文件保持原样，修正通过新增迁移交付。CI 验证编号重复和缺失，并用空库及上一发布版本的测试数据验证迁移、失败回滚、重复运行和版本兼容。涉及租户表时验证数据、约束和 RLS 策略。
+- **执行流程。** 发布流程启动独立迁移任务，例如 Kubernetes Job，使用专用迁移角色。先在专用数据库连接上获取同一数据库的一把会话级 advisory lock，再读取当前版本。按 `当前版本 + 1` 逐个迁移到发布声明的目标。每一步的 SQL 与 `schema_version` 更新在同一事务提交。服务实例只检查声明的版本兼容范围，兼容后才承接 HTTP 请求或领取任务。参考 [PostgreSQL 显式锁定](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS)。
+- **失败与重跑。** 当前版本等于目标时结束。遇缺号、未知版本或高于目标的库版本时停止并报告。事务失败保留上一个成功版本，修复后由迁移任务从该版本继续。连接中断且提交结果不明时重新获取锁并读取 `schema_version` 再决定下一步。迁移日志记录起始版本、目标版本、失败步骤和错误。
+- **兼容与恢复。** 默认使用事务内迁移。必须使用事务外操作时，持同一迁移锁，预先定义可重入步骤、状态核对和失败恢复方案，验证完成后再推进版本。滚动发版优先添加兼容结构，分批回填并核验，再切换读写。旧消费者退出且回退窗口结束后，在后续发布清理旧结构。生产迁移前确认可用恢复点。数据回退按经演练的修复迁移或备份恢复执行，`schema_version` 随实际库状态推进或一并恢复。

@@ -27,19 +27,19 @@ DSH also has a separate sandbox policy seam and can route individual calls to se
 
 ## Roadmap
 
-The [implementation plan draft](docs/design/implementation-plan.md) describes delivery gates, dependencies, and verification for each phase.
+The [implementation plan draft](docs/design/implementation-plan.md) describes delivery gates, dependencies, and verification for each phase. The [implementation readiness review](docs/design/implementation-readiness-review.md) records the remaining approvals and decisions.
 
 | Phase | Scope | Exit criterion |
 | --- | --- | --- |
 | P0 | OSS filesystem and gVisor subprocess provider for one preconfigured tenant workspace | `bash` can read files created by `write` or changed by `edit`. `read` can open files created by `bash`. A guarded stale edit preserves the current file. Tool schemas remain compatible. |
-| P1 | OIDC ingress, tenant-isolated SaaS data and extensions, autoscaling DSH core and POSIX SSH execution Pods, and basic MCP routing | Authorization enforces tenant and workspace membership. The two pools scale independently, and sessions and workspace files survive planned Pod replacement. |
+| P1 | OIDC ingress, tenant-isolated SaaS data and extensions, autoscaling DSH core and POSIX SSH execution Pods, basic MCP routing, and separate team and platform consoles | Authorization enforces tenant and workspace membership. The two pools scale independently, and sessions and workspace files survive planned Pod replacement. |
 | P2 | MCP authorization, credential injection, session affinity, and Skill and plugin release governance | MCP listing and invocation enforce the same authorization. Gateway-managed credentials stay out of DSH. Skill and plugin releases follow tenant authorization and version policy. |
 | P3 | AI gateway with tenant-scoped keys and budgets, plus sandbox warm pool and pause/resume | Usage is attributable per tenant. Paused sandboxes release active compute capacity. |
 | P4 | Control-plane availability, sandbox upgrades and lifecycle, and audit | Running sessions survive a control-plane outage within the documented failure bounds. |
 
 ## Contributing
 
-Read the [repository guidelines](AGENTS.md) for the Spec-Driven Development workflow, approval gates and provider contract checks. Open an issue before a large pull request. Security-sensitive changes require a second reviewer.
+Read the [repository guidelines](AGENTS.md) for the Spec-Driven Development workflow, release and migration rules, and provider contract checks. The [project layout](docs/design/project-layout.md) maps code, deployments, tests, and documentation to their planned directories. Open an issue before a large pull request. Security-sensitive changes require a second reviewer.
 
 Seamfold is an independent project. The compatibility notes identify the upstream DSH revision used for this analysis. Compatibility will be established through Seamfold's own contract and integration tests.
 

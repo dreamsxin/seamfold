@@ -9,7 +9,7 @@
 | 里程碑 | 实施顺序与产物 | 退出证据 |
 | --- | --- | --- |
 | P0 · 共享工作区 | 审批意图与 PRD → 锁定 DSH 版本及 profile → 设计 OSS 文件与 gVisor 执行组合 → Provider 契约测试与真实集群端到端验证。 | 同一会话跑通 `write`、`edit`、`bash`、`read`，记录工具 schema、Provider 选路、路径映射、版本守卫及故障结果。 |
-| P1 · SaaS 基础 | P0 通过后建立租户身份、工作区授权、会话持久化和执行租约。接入按租户的 DSH 核心池、按工作区的 POSIX SSH 执行池。随后接入私有 Skill、平台受控制品、基础 MCP 路由和两套后台。 | 两个租户、不同角色及两个入口通过隔离验收。核心替换后会话可恢复，执行 Pod 可独立扩缩容并回收到零，工作区数据按约定保留。 |
+| P1 · SaaS 基础 | 各切片先审批产品规格与技术方案，再评审 API 接口与数据库设计，随后拆任务并实现租户身份、工作区授权、会话持久化和执行租约。P0 验收通过后接入真实 DSH 运行链路。接入按租户的 DSH 核心池、按工作区的 POSIX SSH 执行池。随后接入私有 Skill、平台受控制品、基础 MCP 路由和两套后台。 | 两个租户、不同角色及两个入口通过隔离验收。核心替换后会话可恢复，执行 Pod 可独立扩缩容并回收到零，工作区数据按约定保留。 |
 | P2 · 治理 | 完善 MCP 工具 ACL、凭证注入与会话亲和。增加制品共享、发布与撤销管理。按实际需求验证 DSH 原生子 Agent、PTC 工作流。 | MCP 列表与执行授权一致，凭证留在网关的受信任边界。跨副本发布、版本固定和撤销通过验证。 |
 | P3 · 成本与效率 | 在 P1 实测容量数据上接入 AI Gateway 用量和预算，评估工作区预热及沙箱暂停/恢复。 | 每租户用量可归因；预算策略生效；验证冷启动、恢复耗时与暂停后释放的资源。 |
 | P4 · 稳定性 | 补齐控制面高可用、执行环境升级、容灾与审计演练。 | 实测故障期间存量会话行为、可恢复游标以及备份恢复时限，达到规格中批准的目标。 |
@@ -21,19 +21,32 @@
 3. **实现最小可验证部署。** 类型定义和契约用例随 Provider 放入 `providers/`。在 `deploy/` 增加可复现部署清单，使用预先绑定的单租户工作区和 `RuntimeClass`。首个可运行 PR 同步记录本地构建、契约测试和集群验证命令。
 4. **提交验收证据。** 从 DSH 原生入口执行 `write` 和 `edit` 后用 `bash` 读回，再由 `bash` 创建文件后用 `read` 读回。复现 Bash 更新后旧版本 `edit` 返回 `FS_STALE_VERSION`、无效路径返回明确错误、取消后受管进程清理。将实际调用 Provider、退出结果及未通过项链接到 `verify-report.md`。
 
+<h2 id="saas-design-gate">SaaS 开工前的 API 与数据库设计</h2>
+
+每个 SaaS 功能按「产品规格获批 → 技术方案获批 → API 与数据库设计联审 → 任务拆分与审批 → 实现」推进。API 与数据库设计是 `/sdd-design` 的适用产物，可并行编写。评审以本次功能切片为范围，两份设计均引用相同的需求编号。
+
+| 产物 | 内容与评审依据 |
+| --- | --- |
+| `docs/specs/<NNN>-<slug>/api-design.md` | 列出 Consumer、接口权限、路径和版本、请求与响应字段、错误、状态转换、幂等及兼容性。团队和平台接口分别更新 `control-plane/openapi/team.yaml`、`control-plane/openapi/platform.yaml` 的相应部分，含成功与失败样例。按 [控制面交互草案](backend/admin-ui-interaction.md) 验证两端授权边界和可配置的 `apiPrefix`。 |
+| `docs/specs/<NNN>-<slug>/database-design.md` | 明确业务数据的权威来源、物理表与字段、租户复合键与约束、索引、RLS、事务边界和读模型。按 [后台逻辑数据模型](backend/admin-data-model.md) 细化新增或修改的结构，列出初始与升级迁移、回填、`schema_version` 目标、新旧代码兼容范围和失败恢复方式。可执行迁移随已获批的任务落地。 |
+
+联审逐一核对接口字段来自哪个权威记录或读模型，写操作由哪条事务和约束保证，错误和异步状态如何映射，以及权限变更和重试时返回什么。通过后将接口、迁移、Worker、前端和验收拆为可独立验证的任务。前端可用已评审的接口样例与后端、迁移并行开发。
+
+P0 若沿用当前共享工作区范围，按 DSH 原生工具和 Provider 契约、OSS 路径及版本语义完成其功能设计。SaaS 后台 OpenAPI 和 PostgreSQL 物理设计在引入相应能力的 P1 切片交付。
+
 ## P1 实施切片
 
 控制面的逻辑表、事务与两端读模型见 [后台数据结构设计](backend/admin-data-model.md)。技术选型、模块划分和上线门禁见 [后台技术方案](backend/admin-technical-design.md)。
 
 | 切片 | 计划工作 | 依赖与联调门禁 |
 | --- | --- | --- |
-| P1-A · 身份与租户数据 | 在 `control-plane/` 建立身份、租户成员、工作区 ACL 和配额契约。增加 PostgreSQL 租户约束、行级安全、受限服务角色及审计记录。区分团队与平台身份。 | 依赖已审批的角色权限矩阵。验证同组织越权、跨租户读写和跨入口凭据均被拒绝，平台运营投影排除租户内容。 |
+| P1-A · 身份与租户数据 | 在 `control-plane/` 建立身份、租户成员、工作区 ACL 和配额契约。增加 PostgreSQL 租户约束、行级安全、受限服务角色及审计记录。区分团队与平台身份。 | 依赖已审批的角色权限矩阵、两端首批 API 设计与 PostgreSQL 设计。验证同组织越权、跨租户读写和跨入口凭据均被拒绝，平台运营投影排除租户内容。 |
 | P1-B · DSH 会话 | 在 `providers/` 接入 `ctx.sessionPersistence`，使用 DSH 原生事件、持久化游标和写者世代。会话网关提供重连续传和授权路由。 | 依赖 P1-A。核心异常退出后按已提交游标恢复；旧世代无法写入；打开的审批按原生 turn 生命周期结算或失效。 |
 | P1-C · 核心与执行池 | 核心池控制器根据 HPA 目标增减槽位，排空后回收。执行控制器按工作区队列分配 POSIX SSH Pod、卷和有期限的租约。 | 依赖 P1-A/B 和在线存储决策。验收独立扩容、租约接替、排空、休眠唤醒、旧执行环境失联和结果不确定时不自动重放。 |
 | P1-D · 私有 Skill、平台制品及 MCP | 版本化存储租户 Skill，按租户和版本接入 `ctx.skills`。受控制品进入 DSH profile，记录摘要和兼容版本。MCP 先实现租户绑定路由。 | 依赖 P1-A/B。验证跨租户读取拒绝、会话版本固定、撤销生效与基础 MCP 路由的归属检查。 |
-| P1-E · 团队与平台后台 | 在 `web/` 分别交付团队使用后台和内部平台管理与运维后台。各自使用独立入口、登录会话与主机限定 Cookie，分别消费 `/seamfold/api/v1/team` 和 `/seamfold/api/v1/platform`。首条交付链路为平台开通租户 → 团队进入工作区 → 打开原生 DSH 会话 → 平台查看运行状态。 | P1-A 接口草案确认后可用受控样例联调页面；正式联调随 P1-B/C/D 补齐。验证跨入口凭据失效、团队切换组织时丢弃旧响应、平台只见运营数据、审批和异步操作反馈准确。 |
+| P1-E · 团队与平台后台 | 在 `web/` 分别交付团队使用后台和内部平台管理与运维后台。各自使用独立入口、登录会话与主机限定 Cookie，分别消费 `/seamfold/api/v1/team` 和 `/seamfold/api/v1/platform`。首条交付链路为平台开通租户 → 团队进入工作区 → 打开原生 DSH 会话 → 平台查看运行状态。 | 相关设计与任务获批后，可用已评审的接口样例联调页面。正式联调随 P1-B/C/D 补齐。验证跨入口凭据失效、团队切换组织时丢弃旧响应、平台只见运营数据、审批和异步操作反馈准确。 |
 
-后台实现依据 [团队使用后台](frontend/team-console.md)、[SaaS 平台管理与运维后台](frontend/platform-console.md)、[设计系统](frontend/DESIGN.md) 和 [控制面交互](backend/admin-ui-interaction.md)。两端可共用基础组件和控制面部署，各自消费所属版本化 API。[API 前缀与转发约定](backend/admin-ui-interaction.md#api-prefix) 统一入口规则、控制面路由和前端基地址。具体交付顺序与验收见 [团队后台实施方案](frontend/team-console-implementation.md) 和 [平台后台实施方案](frontend/platform-console-implementation.md)。
+后台实现依据 [团队使用后台](frontend/team-console.md)、[SaaS 平台管理与运维后台](frontend/platform-console.md)、[设计系统](frontend/DESIGN.md) 和 [控制面交互](backend/admin-ui-interaction.md)。两端可共用基础组件和控制面部署，各自消费所属版本化 API。[API 前缀与转发约定](backend/admin-ui-interaction.md#api-prefix) 统一入口规则、控制面路由和前端基地址。具体交付顺序与验收见 [团队后台实施方案](frontend/team-console-implementation.md) 和 [平台后台实施方案](frontend/platform-console-implementation.md)。跨端联调顺序和试运行门槛见 [团队与平台后台实施路线图](console-implementation-roadmap.md)。
 
 ## 关键决策与交付门禁
 
@@ -47,4 +60,4 @@
 
 验证按契约、集成、端到端和故障场景递进。各功能的 `verify-report.md` 记录需求编号、实际版本、配置、操作与可观察结果。上线先在预发布环境重放验收，再用受限租户试运行。升级按租户滚动排空并保留可恢复游标；回退前验证上一个版本可读取已持久化事件和配置。遇到确认不兼容的持久化变更时，按批准的迁移与恢复方案处置。
 
-当前首个评审点是 [P0 产品意图](../specs/001-shared-execution-world/intent.md) 的范围和六项退出条件。获批后进入 `/sdd-specify`，将退出条件写成编号需求，再按顺序完成计划与设计。
+当前首个评审点是 [P0 产品意图](../specs/001-shared-execution-world/intent.md) 的范围和六项退出条件。获批后进入 `/sdd-specify`，将退出条件写成编号需求，再按顺序完成计划与设计。跨文档核对与剩余待决项见 [实施准备审查](implementation-readiness-review.md)。

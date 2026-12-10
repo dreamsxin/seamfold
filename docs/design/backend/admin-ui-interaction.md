@@ -55,7 +55,7 @@
 | 发布与集成治理 | `GET /catalog/releases`、`GET /catalog/releases/:id` | `POST /catalog/releases` 登记平台制品版本，`POST /catalog/releases/:id/actions` 发布或撤销。P2 平台 MCP 管理接口待确认。 |
 | 平台审计 | `GET /audit-events` | 审计查询只读。 |
 
-平台运营 API 只返回平台操作所需字段。团队端的内部诊断摘要由同一操作按团队权限重新投影。两端重复出现的 `/approvals`、`/operations` 和 `/audit-events` 各自校验应用作用域；操作引用或审批 ID 无法跨应用授权。
+平台运营 API 只返回平台操作所需字段。团队端从同一操作取得按团队权限生成的公开摘要。两端重复出现的 `/approvals`、`/operations` 和 `/audit-events` 各自校验应用作用域；操作引用或审批 ID 无法跨应用授权。
 
 ## 响应、状态和一致性
 

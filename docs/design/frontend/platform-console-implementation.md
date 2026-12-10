@@ -2,6 +2,8 @@
 
 **状态：P1-E 评审草案。** 面向平台管理员、运维、发布人员、审批人和审计员。依据 [平台后台设计](platform-console.md)、[平台 API 草案](../backend/admin-ui-interaction.md#platform-api) 和 [分阶段实施方案](../implementation-plan.md)。路由、目录与切片为建议，进入实现前按 [SDD 流程](../../../AGENTS.md) 确认功能规格、设计与任务。
 
+跨端交付、依赖与联调门槛见 [团队与平台后台实施路线图](../console-implementation-roadmap.md)。
+
 ## 应用边界与代码布局
 
 建议以 React 和 TypeScript 在 `web/platform-console/` 建立独立应用、构建入口和部署产物。内部域名示例为 `ops.<domain>`。平台应用使用自己的 OIDC 客户端、员工 MFA 策略、回调和主机限定 Cookie，仅访问同源 `/seamfold/api/v1/platform`。主题令牌、无业务状态的表格、表单与状态组件可与 [团队后台](team-console-implementation.md) 共享。平台路由、身份、查询缓存、API 类型入口和发布配置由平台应用独立持有。视觉和键盘交互遵循 [DESIGN.md](DESIGN.md)。
