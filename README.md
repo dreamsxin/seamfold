@@ -27,6 +27,8 @@ DSH also has a separate sandbox policy seam and can route individual calls to se
 
 ## Roadmap
 
+The [implementation plan draft](docs/design/implementation-plan.md) describes delivery gates, dependencies, and verification for each phase.
+
 | Phase | Scope | Exit criterion |
 | --- | --- | --- |
 | P0 | OSS filesystem and gVisor subprocess provider for one preconfigured tenant workspace | `bash` can read files created by `write` or changed by `edit`. `read` can open files created by `bash`. A guarded stale edit preserves the current file. Tool schemas remain compatible. |

@@ -2,16 +2,21 @@
 
 状态为评审草案。本文覆盖面向组织的多租户托管服务，提出数据与扩展管理、DSH 核心扩缩容和 POSIX SSH 执行扩缩容方案。当前上游分析基线为 `0.2.3-alpha.4`，各 Provider 的源码位置和限制见 [DSH 兼容性参考](../../reference/dsh-compatibility.md)。P0 的交付范围见 [共享执行工作区意图](../../specs/001-shared-execution-world/intent.md)。DSH 原生会话、审批及可选工作流的运行边界见 [DSH 原生 Agent 运行与恢复设计](agent-orchestration.md)。
 
+[团队使用后台](../frontend/team-console.md) 与 [SaaS 平台管理与运维后台](../frontend/platform-console.md) 使用独立 Web 应用、入口和登录会话。团队端面向组织内使用与管理，平台端面向租户治理、发布和运营，仅消费获授权的运营投影。两端通过各自的版本化 API 接入控制面，共用默认的 `/seamfold` 产品前缀。详见 [API 前缀与转发](admin-ui-interaction.md#api-prefix)。
+
 ## 服务边界
 
 运行时和控制面沿用 DSH 的 Service Definition、Service Provider 和 Consumer 三方结构。DSH 运行时复用上游能力契约，平台能力通过版本化 API 接入。各能力的职责、装配和替换验收见 [能力 Seam 设计](capability-seams.md)。
 
-组织作为租户。每位用户通过 OIDC 登录并在服务端获得组织成员关系和工作区权限。用户可创建工作区、发起或恢复 Agent 会话、发布 Skill 版本。租户管理员负责成员、权限、配额、Skill 配置和受支持的插件配置。
+组织作为租户。每位用户通过 OIDC 登录并在服务端获得组织成员关系和工作区权限。用户可创建工作区、发起或恢复 Agent 会话、发布 Skill 版本。租户管理员管理本组织成员、权限、Skill 和受支持的插件，并查看配额与用量。平台管理员在独立后台治理租户、调整平台额度和管理平台制品。
 
 ```mermaid
 flowchart LR
-    User[用户和组织管理员] --> Gateway[OIDC 入口与会话网关]
-    Gateway --> Control[独立控制面]
+    User[组织成员和管理员] --> Team[团队使用后台入口]
+    Team --> Gateway[团队 OIDC 与会话网关]
+    Operator[平台管理和运维人员] --> Ops[平台后台与内部身份入口]
+    Ops -->|平台管理 API| Control
+    Gateway -->|团队 API| Control[独立控制面]
     Gateway --> Core[租户专属 DSH 核心 Pod]
     Control --> CorePool[DSH 核心池控制器]
     Control --> ExecPool[执行 Pod 控制器]
