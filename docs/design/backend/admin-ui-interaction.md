@@ -1,6 +1,6 @@
 # 管理后台与控制面交互
 
-状态为评审草案。本文提出 P1 团队使用后台与 SaaS 平台运维后台的页面接口、权限、操作状态和验收场景。P2 预留能力单独标记。页面、组件和视觉令牌见 [前端 DESIGN.md](../frontend/DESIGN.md)，服务归属见 [SaaS 整体设计](saas-architecture.md) 与 [能力 Seam 设计](capability-seams.md)。端点和字段为建议契约，进入实现前按 SDD 确认。
+状态为评审草案。本文提出 P1 团队使用后台与 SaaS 平台运维后台的页面接口、权限、操作状态和验收场景。P2 预留能力单独标记。页面、组件和视觉令牌见 [前端 DESIGN.md](../frontend/DESIGN.md)，服务归属见 [SaaS 整体设计](saas-architecture.md) 与 [能力 Seam 设计](capability-seams.md)。端点和字段为建议契约，进入实现前按 SDD 确认。实体、租约和读模型见 [后台数据结构设计](admin-data-model.md)。服务装配、请求处理和联调方式见 [后台技术方案](admin-technical-design.md)。
 
 ## 入口、身份与能力边界
 
