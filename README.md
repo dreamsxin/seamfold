@@ -1,191 +1,42 @@
 # Seamfold
 
-**Fold every seam into one execution world.**
+Seamfold is a planned Kubernetes-native runtime for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness). It pairs an object-storage-backed filesystem with a sandboxed subprocess provider so DSH file tools and commands can work on the same tenant workspace while retaining their existing tool names and argument schemas.
 
-Seamfold is a Kubernetes-native, multi-tenant runtime for [DSH](https://github.com/deepseek-ai)-compatible agents. It replaces DSH's local file system and local subprocess providers with an OSS-backed virtual file system and a remote sandboxed execution world — **without changing a single model-facing tool**.
-
-`read` / `write` / `edit` / `bash` / PTY / LSP keep their native schema. The data and the process just live somewhere else.
-
-> **Status: early development.** The architecture is stable; the providers are being built in the open. See [Roadmap](#roadmap).
-
----
+**Status: P0 product intent draft.** This repository contains architecture and product documents. Provider implementation and deployment instructions will follow the specification and design reviews. Start with the [P0 product intent](docs/specs/001-shared-execution-world/intent.md) or the [DSH compatibility notes](docs/reference/dsh-compatibility.md). The [SaaS architecture draft](docs/design/backend/saas-architecture.md) covers tenant and user data isolation, Skill and plugin storage, and independent scaling for DSH core and POSIX SSH execution Pods. Proposed workflow checkpoints, human approvals, and session recovery are covered in the [agent orchestration draft](docs/design/backend/agent-orchestration.md).
 
 ## Why Seamfold
 
-DSH is designed as a single-user agent runtime. Its Web UI is explicitly *not* an authenticated, multi-tenant platform. Running it for a team or a product means answering one question first:
+An agent often reads a file, edits it, then runs a command to verify the change. If the file tools and the shell see different copies, the command can verify stale content. Seamfold's first milestone is a shared execution workspace. A file written or edited by a DSH file tool must be visible to the next sandbox command, and a file created by that command must be visible to the next `read`.
 
-> **Which unit owns the process, the workspace, the credentials, and the persistence root?**
+## Target architecture
 
-The naive answer — "put everyone in one DSH process and hand out session ids" — is not a security boundary. DSH's own docs say one child per tenant is the safer default, and session ids do not isolate anything.
+| Component | Responsibility |
+| --- | --- |
+| DSH `ctx.fs` | Resolve stable file identities and expose workspace operations over object storage. Return a canonical path that a process in the paired execution environment can open. |
+| DSH `ctx.subprocess` | Resolve executables and start managed processes in the same workspace namespace. An ordinary `spawn` returns a handle synchronously. Process start and completion can settle asynchronously. |
+| Execution sandbox | Run commands under a sandboxed Kubernetes `RuntimeClass`. P0 targets gVisor. The workspace integration must define visibility in both directions and preserve guarded file mutations. Kata is a later option for workloads that need different kernel semantics. |
+| Ingress and control plane | In later phases, verify OIDC at ingress and bind each tenant to a DSH runtime, sandbox and storage scope. The control plane runs as a separate service. |
+| MCP gateway | In later phases, route tool listing and invocation through the same tenant authorization boundary. |
 
-Seamfold answers this by making the **execution world** explicit:
+`targetKey` is an opaque, stable file identity. `FsVersion` is the separate, opaque freshness token used by guarded mutations. The storage API, atomic publication mechanism and workspace mount or synchronization strategy are design decisions. P0 must demonstrate the shared-workspace behavior even when the file tools and sandbox use different storage access paths.
 
-- **`ctx.fs`** is a virtual file system backed by OSS. There is no per-user local directory to permission.
-- **`ctx.subprocess`** is a remote sandbox. Commands, PTYs and language servers all spawn there.
-- Both providers describe **the same execution world**: a path the model reads through `read` is a path `bash` can open.
-- **MCP tools** are reached through a gateway, not wired directly into each runtime.
-- **Tenant identity** is resolved at the ingress from OIDC and enforced *below* the agent — never passed as a tool parameter the model can manipulate.
-
-Everything above the providers — the tools, the schemas, the prompts — stays untouched. That is the point of a seam.
-
----
-
-## Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│  Ingress / Envoy Gateway                                        │
-│  OIDC auth · TLS · tenant routing · WebSocket                   │
-├─────────────────────────────────────────────────────────────────┤
-│  Platform Control Plane (standalone service, NOT a DSH plugin)  │
-│  tenants · seam routing · quotas · metering · MCP gateway ctrl  │
-├─────────────────────────────────────────────────────────────────┤
-│  DSH Runtime (one Pod per tenant)                               │
-│    ctx.fs         → OSS provider          (this repo)           │
-│    ctx.subprocess → Sandbox provider      (this repo)           │
-│    ctx.shell      ← derived from subprocess, not replaced       │
-│    ctx.terminals  ← derived                                     │
-│    ctx.lsp        ← derived                                     │
-│    MCP consumer   → via MCP gateway                             │
-├─────────────────────────────────────────────────────────────────┤
-│  Execution World (Sandbox Pod, RuntimeClass gVisor / Kata)      │
-│  OSS workspace mounted or synced into the sandbox               │
-├─────────────────────────────────────────────────────────────────┤
-│  Data: OSS (files) · PostgreSQL (metadata/audit) · Redis (affinity) │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### Seam matrix
-
-| Seam | Consumer (model-facing) | Provider in Seamfold | How it is replaced |
-|---|---|---|---|
-| `ctx.fs` | `read`, `write`, `edit`, `read_image`, `glob`, `grep` | **OSS provider** | `ctx.plugin(OssFileSystem)` replaces `dsh-fs-local` |
-| `ctx.subprocess` | `bash-local`, PTY, LSP, ACP | **Sandbox provider** | `ctx.plugin(SandboxSubprocess)` replaces `dsh-subprocess-local` |
-| `ctx.shell` | `bash`, `pwsh` | *not replaced* | Derived — process spawns in the sandbox |
-| `ctx.terminals` | terminal tools | *derived* | Sessions created in the sandbox |
-| `ctx.lsp` | LSP tools | *derived* | Language servers start in the sandbox |
-| `ctx.llm` | agent loop, compaction | **AI Gateway** | Tenant-scoped derived keys; master key never in the runtime |
-| MCP tools | MCP consumer | **MCP Gateway** | Tenant routing, tool ACL, credential injection at the gateway |
-| `ctx.codeRuntime` | code interpreter (if used) | optional `container` backend | Separate seam from `bash`; evaluate per tool |
-
-Replacing `ctx.subprocess` rather than `ctx.shell` is deliberate: it is the seam that bash, PTY, LSP and ACP all consume, so **one replacement migrates all of them**.
-
----
-
-## Core providers
-
-### OSS `ctx.fs`
-
-Implements the full `ctx.fs` contract over object storage:
-
-- `targetKey` is an opaque identity (`oss://bucket/key@etag`); `displayPath` is the model-visible virtual path.
-- `FsVersion` is ETag plus a content `sha256` extended attribute, so version tokens survive multipart uploads.
-- `writeText` / `editText` use **conditional writes** (`If-None-Match: *`, `If-Match: <etag>`) as the atomic guard. `editText` validates the version *before* literal matching, so stale edits report `FS_STALE_VERSION`, not `FS_EDIT_NOT_FOUND`.
-- `processPath` returns a sandbox-reachable path (see [Execution world consistency](#execution-world-consistency)); it does not fabricate a local path.
-
-> **Note:** `listDir` is a prefix listing — object storage has no directories. `glob` / `grep` behavior on virtual backends is a tested boundary, not an assumption.
-
-### Sandbox `ctx.subprocess`
-
-Follows the remote-subprocess contract validated by DSH's own E2B provider:
-
-- **The synchronous seam never blocks on network I/O.** `spawn` returns a handle immediately; the real pid is published asynchronously. The wrapper's private state file is the authority for exit codes and validity.
-- **Environment scrubbing.** Commands run under a clean environment; `DSH_*` and credential-shaped variables (`*KEY*`, `*SECRET*`, `*TOKEN*`) are stripped. Only entries the agent explicitly requests reach the sandbox.
-- **Single termination ladder.** Polite exit request → grace period → forced kill.
-
-The sandbox runtime uses a `RuntimeClass` — **gVisor by default**, Kata when full kernel semantics are required. Standard containers share the host kernel and are not a sufficient boundary for agent-generated code.
-
-### Execution world consistency
-
-A path the model reads through `ctx.fs` must be a path `bash` can open. Seamfold takes the **mounted workspace** strategy:
-
-- The sandbox mounts the tenant's OSS prefix (CSI, s3fs, or an init-container sync).
-- `ctx.fs.processPath` returns the sandbox-local mount path.
-- `read` / `write` / `edit` and `bash` see the same files.
-
-The alternative — a purely virtual `ctx.fs` that rejects `processPath` — is simpler but splits the execution world: `bash` would see an empty workspace. Seamfold chooses consistency.
-
----
-
-## Multi-tenancy
-
-- **Isolation unit:** one DSH Runtime Pod + one Sandbox Pod per tenant. Not per session.
-- **Auth:** OIDC terminates at the ingress. The DSH runtime never faces the public internet.
-- **No tenant parameters in tool schemas.** Tenant scope is bound to the verified credential and enforced below the agent. This is a structural defense, not a validation rule — models can be steered by tool-output injection to pass the "correct" tenant id.
-- **MCP execution and listing share one ownership check.** The MCPHub CVE (cross-tenant tool invocation through a missing ownership check on the execution API) is the cautionary tale.
-
----
-
-## Features
-
-- ✅ Native `read` / `write` / `edit` / `bash` — zero changes to model-facing tools
-- ✅ OSS-backed virtual file system with conditional-write concurrency control
-- ✅ Remote sandboxed subprocess; PTY and LSP migrate automatically
-- ✅ One Pod per tenant; OIDC at the edge; no public DSH endpoint
-- ✅ MCP gateway for tenant routing, tool ACL and credential injection
-- ✅ gVisor / Kata `RuntimeClass` for the execution world
-- 🚧 MCP gateway with sticky sessions and per-tenant rate limits
-- 🚧 AI Gateway with derived keys and budget enforcement
-- 🚧 Sandbox warm pool with auto-pause/resume
-
----
+DSH also has a separate sandbox policy seam and can route individual calls to selected execution environments. The compatibility notes describe which paths the P0 composition must verify. PTY, LSP and ACP compatibility require separate verification.
 
 ## Roadmap
 
-| Phase | Deliverable | Exit criterion |
-|---|---|---|
-| **P0** | OSS `ctx.fs` + gVisor sandbox `ctx.subprocess`; `read`/`write`/`edit`/`bash` on the remote world | Model is unaware; `bash` sees the same workspace as `read` |
-| **P1** | OIDC ingress + per-tenant runtime + per-tenant sandbox + minimal MCP routing | Cross-tenant access denied; no tenant params in schemas |
-| **P2** | MCP gateway tool ACL + credential injection + session affinity | Tenants see only authorized tools; credentials never enter the runtime |
-| **P3** | AI Gateway derived keys + budget; sandbox warm pool + auto-pause | Usage attributable per tenant; idle sandboxes cost nothing |
-| **P4** | Control-plane HA + sandbox operator upgrade/pause/resume + audit | Control-plane failure does not block live sessions |
-
-P0 is the foundation. Do not skip it for P3 — if the execution-world path semantics are wrong, tenant routing and the MCP gateway amplify the problem instead of solving it.
-
----
-
-## Getting started
-
-> Provider implementations are landing under `providers/`. The instructions below describe the target layout.
-
-```bash
-git clone https://github.com/seamfold/seamfold.git
-cd seamfold
-
-# Deploy the platform control plane
-kubectl apply -k deploy/control-plane
-
-# Deploy a tenant (creates DSH runtime + sandbox + OSS binding)
-seamfold tenant create --name acme --oidc-issuer https://dex.example.com
-```
-
-DSH plugin wiring:
-
-```ts
-// runtime bootstrap
-ctx.plugin(OssFileSystem, { bucket: "tenant-acme", prefix: "workspace/" })
-ctx.plugin(SandboxSubprocess, { runtimeClass: "gvisor", workspaceMount: "/workspace" })
-```
-
-See [`docs/`](docs/) for the full provider contracts and deployment reference.
-
----
-
-## Relationship to DSH
-
-Seamfold is an **independent, DSH-compatible project**. It is not affiliated with or endorsed by DeepSeek. It consumes DSH's public seam contracts (`ctx.fs`, `ctx.subprocess`, and the service definitions around them) and ships providers that implement them. DSH is a developer preview; its interfaces may change. Pin versions and review the provider contracts before production use.
-
-DSH's local file system and local subprocess providers are the reference implementations Seamfold replaces. The model-facing tools are DSH's, unchanged.
-
----
+| Phase | Scope | Exit criterion |
+| --- | --- | --- |
+| P0 | OSS filesystem and gVisor subprocess provider for one preconfigured tenant workspace | `bash` can read files created by `write` or changed by `edit`. `read` can open files created by `bash`. A guarded stale edit preserves the current file. Tool schemas remain compatible. |
+| P1 | OIDC ingress, tenant-isolated SaaS data and extensions, autoscaling DSH core and POSIX SSH execution Pods, and basic MCP routing | Authorization enforces tenant and workspace membership. The two pools scale independently, and sessions and workspace files survive planned Pod replacement. |
+| P2 | MCP authorization, credential injection and session affinity, with proposed versioned sequential workflows | MCP listing and invocation enforce the same authorization. Gateway-managed credentials stay out of DSH. Workflow approvals resume from a persisted step across Pod replacement. |
+| P3 | AI gateway with tenant-scoped keys and budgets, plus sandbox warm pool and pause/resume | Usage is attributable per tenant. Paused sandboxes release active compute capacity. |
+| P4 | Control-plane availability, sandbox upgrades and lifecycle, and audit | Running sessions survive a control-plane outage within the documented failure bounds. |
 
 ## Contributing
 
-- Open an issue before a large PR — provider contracts are still stabilizing.
-- Provider code lives under `providers/`; each provider ships with contract tests.
-- Security-sensitive changes (env scrubbing, path resolution, tenant routing) require a second reviewer.
+Read the [repository guidelines](AGENTS.md) for the Spec-Driven Development workflow, approval gates and provider contract checks. Open an issue before a large pull request. Security-sensitive changes require a second reviewer.
 
----
+Seamfold is an independent project. The compatibility notes identify the upstream DSH revision used for this analysis. Compatibility will be established through Seamfold's own contract and integration tests.
 
 ## License
 
