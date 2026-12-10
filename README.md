@@ -2,7 +2,7 @@
 
 Seamfold is a planned Kubernetes-native runtime for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness). It pairs an object-storage-backed filesystem with a sandboxed subprocess provider so DSH file tools and commands can work on the same tenant workspace while retaining their existing tool names and argument schemas.
 
-**Status: P0 product intent draft.** This repository contains architecture and product documents. Provider implementation and deployment instructions will follow the specification and design reviews. Start with the [P0 product intent](docs/specs/001-shared-execution-world/intent.md) or the [DSH compatibility notes](docs/reference/dsh-compatibility.md). The [SaaS architecture draft](docs/design/backend/saas-architecture.md) covers tenant and user data isolation, Skill and plugin storage, and independent scaling for DSH core and POSIX SSH execution Pods. Proposed workflow checkpoints, human approvals, and session recovery are covered in the [agent orchestration draft](docs/design/backend/agent-orchestration.md).
+**Status: P0 product intent draft.** This repository contains architecture and product documents. Provider implementation and deployment instructions will follow the specification and design reviews. Start with the [P0 product intent](docs/specs/001-shared-execution-world/intent.md) or the [DSH compatibility notes](docs/reference/dsh-compatibility.md). The [SaaS architecture draft](docs/design/backend/saas-architecture.md) covers tenant and user data isolation, Skill and plugin storage, and independent scaling for DSH core and POSIX SSH execution Pods. The [DSH runtime and recovery design](docs/design/backend/agent-orchestration.md) describes native sessions, approvals, and optional DSH workflows.
 
 ## Why Seamfold
 
@@ -10,8 +10,11 @@ An agent often reads a file, edits it, then runs a command to verify the change.
 
 ## Target architecture
 
+Seamfold applies DSH capability seams throughout the runtime and SaaS platform. Each capability has a Service Definition, a Service Provider, and a Consumer. DSH profiles compose the runtime providers. Versioned platform APIs connect tenant authorization, storage, artifact management, and resource allocation to their consumers. See the [capability seam design](docs/design/backend/capability-seams.md).
+
 | Component | Responsibility |
 | --- | --- |
+| DSH core | Own the agent loop, sessions, tool calls, Skills, and approvals. Seamfold manages tenant authorization, storage, and capacity around the native runtime. |
 | DSH `ctx.fs` | Resolve stable file identities and expose workspace operations over object storage. Return a canonical path that a process in the paired execution environment can open. |
 | DSH `ctx.subprocess` | Resolve executables and start managed processes in the same workspace namespace. An ordinary `spawn` returns a handle synchronously. Process start and completion can settle asynchronously. |
 | Execution sandbox | Run commands under a sandboxed Kubernetes `RuntimeClass`. P0 targets gVisor. The workspace integration must define visibility in both directions and preserve guarded file mutations. Kata is a later option for workloads that need different kernel semantics. |
@@ -28,7 +31,7 @@ DSH also has a separate sandbox policy seam and can route individual calls to se
 | --- | --- | --- |
 | P0 | OSS filesystem and gVisor subprocess provider for one preconfigured tenant workspace | `bash` can read files created by `write` or changed by `edit`. `read` can open files created by `bash`. A guarded stale edit preserves the current file. Tool schemas remain compatible. |
 | P1 | OIDC ingress, tenant-isolated SaaS data and extensions, autoscaling DSH core and POSIX SSH execution Pods, and basic MCP routing | Authorization enforces tenant and workspace membership. The two pools scale independently, and sessions and workspace files survive planned Pod replacement. |
-| P2 | MCP authorization, credential injection and session affinity, with proposed versioned sequential workflows | MCP listing and invocation enforce the same authorization. Gateway-managed credentials stay out of DSH. Workflow approvals resume from a persisted step across Pod replacement. |
+| P2 | MCP authorization, credential injection, session affinity, and Skill and plugin release governance | MCP listing and invocation enforce the same authorization. Gateway-managed credentials stay out of DSH. Skill and plugin releases follow tenant authorization and version policy. |
 | P3 | AI gateway with tenant-scoped keys and budgets, plus sandbox warm pool and pause/resume | Usage is attributable per tenant. Paused sandboxes release active compute capacity. |
 | P4 | Control-plane availability, sandbox upgrades and lifecycle, and audit | Running sessions survive a control-plane outage within the documented failure bounds. |
 

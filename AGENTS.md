@@ -4,6 +4,8 @@
 
 Seamfold 是面向 DSH 兼容 Agent 的 Kubernetes 原生多租户运行时。OSS `ctx.fs` 和沙箱 `ctx.subprocess` 两个 Provider 定义同一个执行世界。`read` 读到的工作区文件，`bash` 必须能在同一租户的沙箱中打开。保留现有模型侧工具及其 schema。
 
+运行时和 SaaS 平台均沿用 DSH 的能力 seam 设计。复用 DSH 原生契约，由部署配置装配 Provider。平台能力明确 Service Definition、Service Provider 和 Consumer，Consumer 通过契约调用。参考 [能力 Seam 设计](docs/design/backend/capability-seams.md)。
+
 架构和路线图见 [README.md](README.md)，许可证见 [LICENSE](LICENSE)。接口名称沿用 DSH 的大小写，例如 `processPath`。以下是仓库目录约定，按功能逐步建立。
 
 | 路径 | 内容 |
@@ -39,7 +41,7 @@ Seamfold 是面向 DSH 兼容 Agent 的 Kubernetes 原生多租户运行时。OS
 
 在 `docs/specs/<NNN>-<slug>/design.md` 中记录以下内容，并在实现前取得审批。
 
-- **影响范围**。列出涉及的 `ctx.fs`、`ctx.subprocess`、MCP 或 control-plane 接口，以及消费方是否需要调整。
+- **能力边界**。列明受影响的 DSH 或平台契约、Provider、Consumer 和装配位置。记录对实际调用路径、授权和失败行为的影响。
 - **执行世界**。说明对象键、虚拟路径和沙箱挂载路径之间的映射，验证 `processPath` 与 `spawn` 的工作目录指向同一工作区。无法提供沙箱可达路径时，定义明确的错误。
 - **契约测试**。按锁定的 DSH 源码版本逐项列出 `ctx.fs` 的抽象方法和所需的基类能力，列明覆盖用例及限制。单独说明 `processPath`、实际调用选路、适用的单次调用策略，以及子进程句柄、stdio、退出和受管进程清理。参考 [DSH 兼容性参考](docs/reference/dsh-compatibility.md)。
 - **并发与失败**。定义版本守卫的来源、`writeText` 和 `editText` 的条件写入及错误，确保 `spawn` 同步返回句柄并可异步完成远程启动。分别定义命令退出、受管进程清理和失联时无法确认的结果。
