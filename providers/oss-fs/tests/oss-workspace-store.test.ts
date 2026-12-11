@@ -80,6 +80,69 @@ test('promotion fences an in-flight old projection and preserves earlier confirm
   assert.deepEqual(await successor.get(key), initial)
 })
 
+test('hydrates one confirmed revision and rejects it for launch after a concurrent rewrite', async () => {
+  const objects = new MemoryObjects()
+  const source = new OssWorkspaceStore(objects, workspace)
+  const writer = new OssWorkspaceStore(objects, workspace)
+  await assert.rejects(source.readProjection(0), ObjectStoreConflictError)
+  assert.equal(await writer.advanceGeneration(0), 1)
+  const empty = await source.readProjection(1)
+  assert.deepEqual(empty.files, [])
+  await source.assertProjectionCurrent(empty.revision)
+  assert.equal(empty.revision.workspace, workspace)
+
+  const original = await writer.put(key, bytes('seed'))
+  const untouched = await writer.put(other, bytes('untouched'))
+  const preparing = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const delayedStore = new OssWorkspaceStore({
+    async read(objectKey, maxBytes) {
+      if (objectKey.startsWith(`${workspace}/content/`)) {
+        preparing.resolve()
+        await resume.promise
+      }
+      return objects.read(objectKey, maxBytes)
+    },
+    create: objects.create.bind(objects),
+    append: objects.append.bind(objects),
+  }, workspace)
+  const projection = delayedStore.readProjection(1)
+  await preparing.promise
+  try {
+    const rewritten = await writer.put(key, original.body, { expectedVersion: original.version })
+    assert.notEqual(rewritten.version, original.version)
+  } finally {
+    resume.resolve()
+  }
+  const stale = await projection
+  assert.deepEqual(stale.files, [original, untouched])
+  await assert.rejects(source.assertProjectionCurrent(stale.revision), ObjectStoreConflictError)
+  const current = await source.readProjection(1)
+  await source.assertProjectionCurrent(current.revision)
+  assert.deepEqual(current.files, [await writer.get(key), untouched])
+  await assert.rejects(source.assertProjectionCurrent({ ...current.revision, workspace: 'other-workspace' }), ObjectStoreConflictError)
+  await writer.advanceGeneration(1)
+  await assert.rejects(source.assertProjectionCurrent(current.revision), ObjectStoreConflictError)
+  await assert.rejects(source.readProjection(1), ObjectStoreConflictError)
+})
+
+test('rejects oversized projections before downloading any file content', async () => {
+  const objects = new MemoryObjects()
+  const writer = new OssWorkspaceStore(objects, workspace)
+  await writer.advanceGeneration(0)
+  const body = new Uint8Array(8 * 1024 * 1024)
+  for (let index = 0; index < 5; index++) await writer.put(`${workspace}/file-${index}`, body)
+  const reader = new OssWorkspaceStore({
+    async read(objectKey, maxBytes) {
+      assert.ok(!objectKey.startsWith(`${workspace}/content/`), 'oversized projection fetched content')
+      return objects.read(objectKey, maxBytes)
+    },
+    create: objects.create.bind(objects),
+    append: objects.append.bind(objects),
+  }, workspace)
+  await assert.rejects(reader.readProjection(1), /projection exceeds its size limit/)
+})
+
 test('reconciles a lost success response without a duplicate append', async () => {
   const objects = new MemoryObjects()
   const workspaceStore = new OssWorkspaceStore(objects, workspace)
@@ -111,6 +174,7 @@ test('retains an unresolved publication across supervisor restart', async () => 
   const recovered = new OssWorkspaceStore(objects, workspace)
   assert.equal(await recovered.get(key), undefined)
   await assert.rejects(recovered.advanceGeneration(0), WorkspaceCommitUnknown)
+  await assert.rejects(recovered.readProjection(1), WorkspaceCommitUnknown)
   await assert.rejects(recovered.put(other, bytes('another write')), WorkspaceCommitUnknown)
   assert.equal(attempts, 2)
   assert.ok(operationId)

@@ -47,6 +47,8 @@ const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const maxJournalBytes = 4 * 1024 * 1024
 const maxContentBytes = 8 * 1024 * 1024
+const maxProjectionBytes = 32 * 1024 * 1024
+const maxProjectionFiles = 1024
 const idPattern = /^[0-9a-f-]{36}$/
 const digestPattern = /^[0-9a-f]{64}$/
 
@@ -59,6 +61,18 @@ export class WorkspaceCommitUnknown extends Error {
     this.operationId = operationId
     this.position = position
   }
+}
+
+export interface ProjectionRevision {
+  readonly workspace: string
+  readonly generation: number
+  readonly position: number
+  readonly digest: string
+}
+
+export interface WorkspaceProjection {
+  readonly revision: ProjectionRevision
+  readonly files: readonly VersionedObject[]
 }
 
 export interface ProjectionChange {
@@ -146,6 +160,38 @@ export class OssWorkspaceStore implements VersionedObjectStore {
       if (record.position + body.byteLength > maxJournalBytes) throw new Error('P0 workspace journal exceeds the size limit')
       this.apply(state, record, digest, body.byteLength)
       await this.appendRecord(record, digest, body)
+    })
+  }
+
+  /** Build a complete projection from one confirmed journal revision. */
+  readProjection(generation: number): Promise<WorkspaceProjection> {
+    return this.serialize(async () => {
+      const state = await this.writableSnapshot()
+      if (generation < 1 || state.generation !== generation || state.digest === null) {
+        throw new ObjectStoreConflictError('execution generation changed')
+      }
+      let totalBytes = 0
+      for (const file of state.files.values()) totalBytes += file.content.bytes
+      if (state.files.size > maxProjectionFiles || totalBytes > maxProjectionBytes) {
+        throw new Error('P0 workspace projection exceeds its size limit')
+      }
+      const files: VersionedObject[] = []
+      for (const path of [...state.files.keys()].sort()) {
+        files.push(await this.readFile(`${this.workspace}/${path}`, state.files.get(path)!))
+      }
+      return { revision: { workspace: this.workspace, generation, position: state.position, digest: state.digest }, files }
+    })
+  }
+
+  /** Recheck the prepared projection before the supervisor permits a launch. */
+  assertProjectionCurrent(revision: ProjectionRevision): Promise<void> {
+    const expected = { ...revision }
+    return this.serialize(async () => {
+      const state = await this.writableSnapshot()
+      if (expected.workspace !== this.workspace || expected.generation < 1 || state.generation !== expected.generation
+        || state.position !== expected.position || state.digest !== expected.digest) {
+        throw new ObjectStoreConflictError('execution projection revision changed')
+      }
     })
   }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import OSS from 'ali-oss'
-import { AliOssWorkspaceObjects, AppendPositionConflict, ObjectStoreConflictError, OssWorkspaceStore } from '../src/index.ts'
+import { AliOssWorkspaceObjects, AppendPositionConflict, ObjectStoreConflictError, OssWorkspaceStore, WorkspaceCommitUnknown } from '../src/index.ts'
 
 function required(name) {
   const value = process.env[name]
@@ -76,4 +76,48 @@ test('a fresh OSS reader sees a reconciled commit and a new version after rewrit
   await assert.rejects(reopened.put(key, bytes('stale'), { expectedVersion: original.version }), ObjectStoreConflictError)
   const empty = await reopened.put(`${workspace}/empty.txt`, bytes(''))
   assert.equal((await reopened.get(empty.key))?.body.byteLength, 0)
+})
+
+test('an unresolved real OSS reservation blocks projection and fencing until reconciled', async () => {
+  const scopedWorkspace = `${workspace}/reservation`
+  const scopedKey = `${scopedWorkspace}/sample.txt`
+  const first = client()
+  const second = client()
+  const initial = new OssWorkspaceStore(first, scopedWorkspace)
+  assert.equal(await initial.advanceGeneration(0), 1)
+  const original = await initial.put(scopedKey, bytes('version-one'))
+  const ready = await initial.readProjection(1)
+  let appends = 0
+  const interruptedWriter = new OssWorkspaceStore({
+    read: first.read.bind(first),
+    create: first.create.bind(first),
+    async append(...args) {
+      if (++appends === 2) throw new Error('synthetic transport interruption before sending publication')
+      await first.append(...args)
+    },
+  }, scopedWorkspace)
+  let reservation
+  await assert.rejects(interruptedWriter.publishProjection(1, [{
+    path: 'sample.txt', expected: original.version, body: bytes('unpublished'),
+  }]), error => {
+    if (!(error instanceof WorkspaceCommitUnknown)) return false
+    reservation = error.operationId
+    return true
+  })
+  assert.equal(appends, 2)
+  assert.ok(reservation)
+  const successor = new OssWorkspaceStore(second, scopedWorkspace)
+  assert.deepEqual(await successor.get(scopedKey), original)
+  await assert.rejects(successor.readProjection(1), WorkspaceCommitUnknown)
+  await assert.rejects(successor.assertProjectionCurrent(ready.revision), WorkspaceCommitUnknown)
+  await assert.rejects(successor.advanceGeneration(1), WorkspaceCommitUnknown)
+
+  // This synthetic caller has no child process. The interrupted writer above
+  // returned, and the withheld publication can no longer be delivered.
+  await successor.abandonReservation(reservation)
+  assert.equal(await successor.advanceGeneration(1), 2)
+  await assert.rejects(initial.publishProjection(1, [{
+    path: 'sample.txt', expected: original.version, body: bytes('stale writer'),
+  }]), ObjectStoreConflictError)
+  assert.deepEqual((await successor.readProjection(2)).files, [original])
 })

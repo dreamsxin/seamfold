@@ -1,6 +1,6 @@
 # OSS filesystem seam
 
-`OssWorkspaceStore` is the P0 storage candidate shared by the local sandbox and POSIX SSH designs. It publishes immutable content by appending checksummed, position-guarded records to the workspace journal. The OSS client is injected with `retryMax: 0`. Each write gets a fresh version, including a rewrite of identical bytes. Projection publication checks both the execution generation and the original versions of the affected paths. See the [P0 design](../../docs/specs/001-shared-execution-world/design.md).
+`OssWorkspaceStore` is the P0 storage candidate shared by the local sandbox and POSIX SSH designs. It publishes immutable content by appending checksummed, position-guarded records to the workspace journal. The OSS client is injected with `retryMax: 0`. Each write gets a fresh version, including a rewrite of identical bytes. Projection publication checks both the execution generation and the original versions of the affected paths. `readProjection` loads a bounded file set at one confirmed journal revision. Before permitting launch, the execution supervisor must recheck that revision with `assertProjectionCurrent` as part of its execution gate. See the [P0 design](../../docs/specs/001-shared-execution-world/design.md).
 
 ## Verification
 
