@@ -1,0 +1,139 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { posix } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { projectToolSchema } from '@deepseek-ai/dsh-tools'
+import * as FsPolicy from '@deepseek-ai/dsh-fs-observation-policy'
+import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
+import * as ToolBash from '@deepseek-ai/dsh-tool-bash'
+import * as BashEnv from '@deepseek-ai/dsh-shell-env'
+import SandboxBashExecutor from '@deepseek-ai/dsh-bash-sandbox'
+import SandboxPolicy, { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
+import { expect, it, vi } from 'vitest'
+import DshOssFileSystem from '../src/dsh-filesystem.ts'
+import { createProjectedDshProviders } from '../src/dsh-projected-execution.ts'
+import { OssWorkspaceStore } from '../src/oss-workspace-store.ts'
+import { WorkspaceExecutionSupervisor } from '../src/workspace-execution-supervisor.ts'
+import { withDockerDesktopProbe } from './p0-gvisor-driver.mjs'
+import { MemoryObjects } from './memory-objects.ts'
+
+const observer = process.env.SEAMFOLD_P0_OBSERVER_WIN
+const imageId = process.env.SEAMFOLD_P0_BASH_IMAGE_ID ?? 'sha256:5adf3bbf656302eccf4e479cdeec96753539fb227b3aedc8395a7c2d563bff96'
+const root = '/workspace'
+const workspace = 'fixture/p0-native'
+const sessionId = brandString<SessionId>('p0-native-gvisor')
+const commands = {
+  read: '[[ -n "$BASH_VERSION" ]] && cat sample.txt; printf "%s\\n" "$(printf diagnostic)" >&2',
+  create: "printf 'created\\n' > generated.txt",
+  change: "printf 'keep\\nfrom-bash\\n' > sample.txt",
+  nested: 'printf "%s\\n" "$PWD"; cat child.txt',
+  readOnlyWrite: "printf 'must not publish\\n' > sample.txt",
+  denied: "printf 'must not run\\n' > denied.txt",
+}
+
+it.skipIf(!observer)('runs native DSH Bash and workspace tools through one real gVisor execution path', async () => {
+  await withDockerDesktopProbe(observer, {
+    image: 'seamfold-p0-bash-probe:20261211',
+    imageId,
+  }, async ({ create }) => {
+    const store = new OssWorkspaceStore(new MemoryObjects(), workspace)
+    const generation = await store.advanceGeneration(0)
+    const supervisor = new WorkspaceExecutionSupervisor(store, 30_000)
+    const home = await mkdtemp(posix.join(tmpdir(), 'p0-native-gvisor-'))
+    let active = true
+    let allocated = 0
+    let expectedMode = 'workspace-write'
+    const pathFor = (key: string, path: string) => active && key === workspace ? posix.join(root, path) : undefined
+    const validCommands = new Set<string>(Object.values(commands))
+    const providers = createProjectedDshProviders({
+      workspace, root, sessionId, supervisor, pathFor, generation: () => active ? generation : undefined,
+      create: (call, projection, _executionId, output) => {
+        expect(validCommands.has(call.argv[2]!)).toBe(true)
+        expect(call.argv.slice(0, 2)).toEqual(['/bin/bash', '-c'])
+        expect(call).toMatchObject({ mode: expectedMode, generation, cwd: call.argv[2] === commands.nested ? `${root}/nested` : root })
+        return create(`native-${++allocated}`, call, projection, { output })
+      },
+    })
+    const ctx = new Context()
+    try {
+      await ctx.plugin(ctx => {
+        ctx.provide('objectStore', store)
+        ctx.provide('workspaceExecution', { pathFor })
+      })
+      await ctx.plugin(DshOssFileSystem, { workspacePrefix: workspace, executionRoot: root, defaultSandboxMode: 'workspace-write' })
+      await mountAgentLoopTestDependencies(ctx, { workingDirectory: true, systemPrompt: { includeRuntimeContext: false } })
+      await ctx.plugin(providers.ProjectedSandboxProvider)
+      await ctx.plugin(providers.ProjectedSubprocessRuntime)
+      await ctx.plugin(BashEnv, { dshHome: home })
+      await ctx.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: root })
+      await ctx.plugin(SandboxBashExecutor, { cwd: root, timeoutMs: 35_000 })
+      await ctx.plugin(FsPolicy)
+      await ctx.plugin(ToolFs, { applyPatch: false, readImage: false })
+      await ctx.plugin(ToolBash, { enableRunInBackground: false, promoteOnTimeout: false })
+      const harness = await mountAgentLoopTestHarness(ctx)
+      const agent = await harness.create(sessionId, {}, { cwd: root })
+      let count = 0
+      const call = (name: string, args: unknown) => executeModelToolFixture(ctx, {
+        name, arguments: args, agent, signal: new AbortController().signal,
+        callId: brandString<ToolCallId>(`gvisor-${++count}`),
+      })
+      const bash = (command: string, workdir?: string) => call('bash', {
+        command, description: 'Exercise the real gVisor projection', ...(workdir ? { workdir } : {}),
+      })
+      const tools = ctx.tools.getAll(agent).map(definition => projectToolSchema(definition, true)).sort((a, b) => a.name.localeCompare(b.name, 'en'))
+      await expect(`${JSON.stringify(tools, null, 2)}\n`).toMatchFileSnapshot('./seamfold-p0-tool-schemas.json')
+
+      expect((await call('write', { file_path: 'sample.txt', content: 'keep\ninitial\n' })).isError).toBe(false)
+      const readInitial = await bash(commands.read)
+      expect(readInitial.error).toBeUndefined()
+      expect(readInitial.value).toMatchObject({ exitCode: 0, stdout: { text: 'keep\ninitial\n' }, stderr: { text: 'diagnostic\n' } })
+      expect((await call('read', { file_path: 'sample.txt' })).isError).toBe(false)
+      expect((await call('edit', { file_path: 'sample.txt', old_string: 'initial', new_string: 'edited' })).isError).toBe(false)
+      expect((await bash(commands.read)).value).toMatchObject({ exitCode: 0, stdout: { text: 'keep\nedited\n' } })
+      expect((await bash(commands.create)).isError).toBe(false)
+      expect(JSON.stringify((await call('read', { file_path: 'generated.txt' })).content)).toContain('created')
+      expect((await call('read', { file_path: 'sample.txt' })).isError).toBe(false)
+      expect((await bash(commands.change)).isError).toBe(false)
+      expect((await call('edit', { file_path: 'sample.txt', old_string: 'keep', new_string: 'stale' })).error)
+        .toMatchObject({ info: { code: 'FS_STALE_VERSION' } })
+      expect(new TextDecoder().decode((await store.get(`${workspace}/sample.txt`))?.body)).toBe('keep\nfrom-bash\n')
+      expect(await store.activeExecution()).toBeUndefined()
+
+      const priorVersion = (await store.get(`${workspace}/sample.txt`))?.version
+      setSandboxMode(agent.session, 'read-only')
+      expectedMode = 'read-only'
+      expect((await bash(commands.read)).value).toMatchObject({ exitCode: 0, stdout: { text: 'keep\nfrom-bash\n' } })
+      const readOnlyWrite = await bash(commands.readOnlyWrite)
+      expect(readOnlyWrite.value).toMatchObject({ exitCode: 1, sandbox: { mode: 'read-only', denied: true, enforcement: 'full' } })
+      expect((await store.get(`${workspace}/sample.txt`))?.version).toBe(priorVersion)
+      expect(await store.activeExecution()).toBeUndefined()
+      setSandboxMode(agent.session, 'workspace-write')
+      expectedMode = 'workspace-write'
+
+      expect((await call('write', { file_path: 'nested/child.txt', content: 'nested sample\n' })).isError).toBe(false)
+      const nested = await bash(commands.nested, `${root}/nested`)
+      expect(nested.error, JSON.stringify(nested.error)).toBeUndefined()
+      expect(nested.value).toMatchObject({
+        exitCode: 0, stdout: { text: `${root}/nested\nnested sample\n` },
+      })
+      await store.delete(`${workspace}/nested/child.txt`)
+      await store.put(`${workspace}/nested/existing.txt`, new TextEncoder().encode('fixture'))
+      await ctx.workingDirectory.set(agent, `${root}/nested`)
+      await store.delete(`${workspace}/nested/existing.txt`)
+      active = false
+      const spawn = vi.spyOn(ctx.subprocess, 'spawn')
+      expect(await bash(commands.denied)).toMatchObject({ isError: true, error: { info: { code: 'FS_PERMISSION_DENIED' } } })
+      expect(spawn).not.toHaveBeenCalled()
+      expect(allocated).toBe(7)
+      expect(await store.get(`${workspace}/denied.txt`)).toBeUndefined()
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(home, { recursive: true })
+    }
+  })
+}, 150_000)

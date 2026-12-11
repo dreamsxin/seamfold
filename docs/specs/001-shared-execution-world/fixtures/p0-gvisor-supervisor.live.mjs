@@ -1,66 +1,9 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { setTimeout as delay } from 'node:timers/promises'
 import { OssWorkspaceStore, WorkspaceExecutionBlocked, WorkspaceExecutionSupervisor } from '../../../../providers/oss-fs/src/index.ts'
 import { MemoryObjects } from '../../../../providers/oss-fs/tests/memory-objects.ts'
+import { withDockerDesktopProbe } from './p0-gvisor-driver.mjs'
 
 // Operator-run, fixed synthetic smoke test. No Pod receives node credentials.
-const source = process.argv[2]?.replaceAll('\\', '/')
-assert.match(source ?? '', /^[dD]:\/[a-zA-Z0-9/_.-]+$/)
-assert.ok(!source.split('/').includes('..'))
-const runId = randomUUID()
-const ns = `seamfold-p0-${runId}`
-const observer = `/usr/local/bin/${ns}-observer`
-const stage = `/mnt/host/d${source.slice(2)}`
-const image = 'docker.io/library/alpine:3'
-const imageId = 'sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd'
-const scope = { context: 'docker-desktop', node: 'desktop-control-plane' }
-const uidPattern = /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
-const idPattern = /^[a-f0-9]{64}$/
-const uidOf = pod => {
-  const uid = pod.metadata.uid
-  assert.match(uid, uidPattern)
-  return uid
-}
-
-async function command(binary, args, { input, signal = AbortSignal.timeout(30_000) } = {}) {
-  return new Promise((resolve, reject) => {
-    const proc = spawn(binary, args, { signal, windowsHide: true })
-    const stdout = []
-    const stderr = []
-    proc.stdout.on('data', bytes => stdout.push(bytes))
-    proc.stderr.on('data', bytes => stderr.push(bytes))
-    proc.once('error', reject)
-    proc.stdin.on('error', reject)
-    proc.once('close', code => {
-      if (code === 0) resolve(Buffer.concat(stdout).toString('utf8'))
-      else reject(new Error(`${binary} exited ${code}: ${Buffer.concat(stderr).toString('utf8').slice(-2048)}`))
-    })
-    proc.stdin.end(input)
-  })
-}
-
-function kubectl(args, options) {
-  return command('kubectl', ['--context', scope.context, '-n', ns, ...args], options)
-}
-
-function wsl(script, signal) {
-  const input = Buffer.from(script, 'utf8').toString('base64')
-  return command('wsl.exe', ['-d', 'docker-desktop', '-u', 'root', '--', 'sh', '-c', 'base64 -d | sh'], { input, signal })
-}
-
-function node(script, signal) {
-  // Scripts here are fixed fixture operations with locally validated IDs.
-  const payload = Buffer.from(`set -eu\n${script}\n`, 'utf8').toString('base64')
-  return wsl(`set -eu
-k=$(pidof kubelet)
-case "$k" in ''|*[!0-9]*) exit 1;; esac
-printf '%s' '${payload}' | base64 -d | nsenter -t "$k" -m -p -u -i -n -r -w -- /bin/sh`, signal)
-}
-
-const restricted = { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ['ALL'] } }
-const securityContext = { runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534, fsGroup: 65534, seccompProfile: { type: 'RuntimeDefault' } }
 const payloads = {
   write: 'printf updated > data.txt; (echo descendant-live; exec sleep 60) & sleep 0.2; exit 7',
   read: 'test "$(cat data.txt)" = updated; if (printf denied > data.txt) 2>/dev/null; then exit 99; fi',
@@ -68,157 +11,10 @@ const payloads = {
   invalid: 'ln -s data.txt alias; printf must-not-publish > data.txt',
 }
 
-function podSpec(name, mode) {
-  return {
-    apiVersion: 'v1', kind: 'Pod', metadata: { name, labels: { 'seamfold.run': runId } },
-    spec: {
-      nodeName: scope.node, runtimeClassName: 'gvisor', restartPolicy: 'Never',
-      automountServiceAccountToken: false, enableServiceLinks: false, activeDeadlineSeconds: 120,
-      terminationGracePeriodSeconds: 3, securityContext,
-      containers: [
-        {
-          name: 'command', image, imagePullPolicy: 'Never', securityContext: restricted,
-          command: ['sh', '-ec', `while [ ! -f /control/start ]; do sleep 0.1; done; cd /workspace; ${payloads[name]}`],
-          volumeMounts: [
-            { name: 'projection', mountPath: '/workspace', readOnly: mode === 'read-only' },
-            { name: 'control', mountPath: '/control', readOnly: true },
-            { name: 'scratch-mask', mountPath: '/tmp', readOnly: true },
-            { name: 'scratch-mask', mountPath: '/dev/shm', readOnly: true },
-          ],
-        },
-        { name: 'keeper', image, imagePullPolicy: 'Never', securityContext: restricted, command: ['sleep', '130'] },
-      ],
-      volumes: ['projection', 'control', 'scratch-mask'].map(name => ({ name, emptyDir: { sizeLimit: '8Mi' } })),
-    },
-  }
-}
-
-function containerId(pod, name) {
-  const status = pod.status.containerStatuses.find(status => status.name === name)
-  assert.equal(status.imageID, imageId)
-  const id = status.containerID.replace(/^containerd:\/\//, '')
-  assert.match(id, idPattern)
-  return id
-}
-
-function makeDriver(name, mode, projection, cancellation) {
-  let uid
-  let id
-  let keeper
-  let volume
-  const getPod = async signal => JSON.parse(await kubectl(['get', 'pod', name, '-o', 'json'], { signal }))
-
-  async function inspect(signal) {
-    const facts = await node(`crictl inspect '${id}' | jq -e -c --arg uid '${uid}' '
-      .status | select(.labels["io.kubernetes.pod.uid"] == $uid and .metadata.name == "command") |
-      {state, exitCode}'`, signal)
-    return JSON.parse(facts)
-  }
-
-  async function capture(signal) {
-    const result = JSON.parse(await node(`${observer} snapshot '${uid}'`, signal))
-    assert.match(result.volume, /^\d+:\d+$/)
-    if (volume !== undefined) assert.equal(result.volume, volume, 'projection volume changed')
-    volume = result.volume
-    return result.files.map(file => ({
-      path: file.path, body: Buffer.from(file.body, 'base64'), device: BigInt(file.device),
-      inode: BigInt(file.inode), ctimeNs: BigInt(file.ctimeNs),
-    }))
-  }
-
-  return {
-    async prepare(signal) {
-      const manifest = podSpec(name, mode)
-      const created = JSON.parse(await kubectl(['create', '-f', '-', '-o', 'json'], { input: JSON.stringify(manifest), signal }))
-      uid = uidOf(created)
-      await kubectl(['wait', '--for=condition=Ready', `pod/${name}`, '--timeout=20s'], { signal })
-      const pod = await getPod(signal)
-      assert.equal(uidOf(pod), uid)
-      assert.equal(pod.spec.nodeName, scope.node)
-      assert.equal(pod.spec.runtimeClassName, 'gvisor')
-      assert.equal(pod.spec.automountServiceAccountToken, false)
-      assert.equal(Boolean(pod.spec.shareProcessNamespace), false)
-      assert.deepEqual(
-        pod.spec.containers[0].volumeMounts.map(mount => ({ ...mount, readOnly: Boolean(mount.readOnly) })),
-        manifest.spec.containers[0].volumeMounts,
-      )
-      assert.equal(pod.spec.containers[1].volumeMounts, undefined)
-      id = containerId(pod, 'command')
-      keeper = containerId(pod, 'keeper')
-      await node(`runsc --root=/run/containerd/runsc/k8s.io state '${id}' | jq -e --arg uid '${uid}' --arg id '${id}' '
-        select(.id == $id and .status == "running" and .annotations["io.kubernetes.cri.sandbox-uid"] == $uid)'`, signal)
-      const mounts = await kubectl(['exec', name, '-c', 'command', '--', 'cat', '/proc/mounts'], { signal })
-      for (const mount of manifest.spec.containers[0].volumeMounts) {
-        const line = mounts.split('\n').find(line => line.split(' ')[1] === mount.mountPath)
-        assert.ok(line, `missing mount ${mount.mountPath}`)
-        assert.equal(line.split(' ')[3].split(',')[0], mount.readOnly ? 'ro' : 'rw')
-      }
-      const prefix = `${projection.revision.workspace}/`
-      const seed = projection.files.map(file => {
-        assert.ok(file.key.startsWith(prefix))
-        return { path: file.key.slice(prefix.length), body: Buffer.from(file.body).toString('base64') }
-      })
-      const encoded = Buffer.from(JSON.stringify(seed)).toString('base64')
-      assert.ok(encoded.length < 4096, 'only small synthetic fixtures are supported by this bridge')
-      await node(`printf '%s' '${encoded}' | base64 -d | ${observer} seed '${uid}'`, signal)
-      return capture(signal)
-    },
-    async execute(signal) {
-      await node(`${observer} release-start-gate '${uid}'`, signal)
-      for (;;) {
-        signal.throwIfAborted()
-        const facts = await inspect(signal)
-        if (facts.state === 'CONTAINER_EXITED') {
-          if (name === 'write') assert.match(await kubectl(['logs', name, '-c', 'command'], { signal }), /descendant-live/)
-          return facts.exitCode
-        }
-        assert.equal(facts.state, 'CONTAINER_RUNNING')
-        if (cancellation) {
-          const log = await kubectl(['logs', name, '-c', 'command'], { signal })
-          if (log.includes('cancellation-write-complete')) {
-            cancellation.abort(new Error('synthetic user cancellation'))
-            signal.throwIfAborted()
-          }
-        }
-        await delay(200, undefined, { signal })
-      }
-    },
-    async stopAndConfirm(signal) {
-      if (!id || !keeper || !uid) return false
-      if ((await inspect(signal)).state === 'CONTAINER_RUNNING') await node(`crictl stop -t 2 '${id}'`, signal)
-      for (;;) {
-        signal.throwIfAborted()
-        if ((await inspect(signal)).state === 'CONTAINER_EXITED') {
-          const proof = await node(`
-            tasks=$(ctr -n k8s.io tasks ls)
-            if printf '%s\n' "$tasks" | awk -v id='${id}' '$1 == id {found=1} END {exit !found}'; then exit 0; fi
-            printf '%s\n' "$tasks" | awk -v id='${keeper}' '$1 == id && $3 == "RUNNING" {found=1} END {exit !found}'
-            if facts=$(runsc --root=/run/containerd/runsc/k8s.io state '${id}' 2>&1); then exit 0; fi
-            printf '%s' "$facts" | grep -F 'file does not exist' >/dev/null
-            printf 'exited'`, signal)
-          if (proof.trim() === 'exited') return true
-        }
-        await delay(200, undefined, { signal })
-      }
-    },
-    capture,
-    async dispose(signal) {
-      assert.equal(uidOf(await getPod(signal)), uid, 'Pod identity changed before cleanup')
-      await kubectl(['delete', 'pod', name, '--wait=true', '--timeout=15s'], { signal })
-    },
-  }
-}
-
-const namespace = { apiVersion: 'v1', kind: 'Namespace', metadata: { name: ns, labels: { 'seamfold.run': runId, 'pod-security.kubernetes.io/enforce': 'restricted' } } }
-await kubectl(['create', '-f', '-'], { input: JSON.stringify(namespace) })
-let observerInstalled = false
-try {
-  await kubectl(['create', '-f', '-'], { input: JSON.stringify({
-    apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy',
-    metadata: { name: 'deny-all' }, spec: { podSelector: {}, policyTypes: ['Ingress', 'Egress'] },
-  }) })
-  await wsl(`set -eu\nk=$(pidof kubelet)\ncase "$k" in ''|*[!0-9]*) exit 1;; esac\ntest ! -e /proc/$k/root${observer}\ninstall -m 0755 '${stage}' /proc/$k/root${observer}`)
-  observerInstalled = true
+await withDockerDesktopProbe(process.argv[2], {
+  image: 'docker.io/library/alpine:3',
+  imageId: 'sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd',
+}, async ({ create }) => {
   const store = new OssWorkspaceStore(new MemoryObjects(), 'synthetic/p0')
   const generation = await store.advanceGeneration(0)
   const key = 'synthetic/p0/data.txt'
@@ -226,13 +22,15 @@ try {
   const supervisor = new WorkspaceExecutionSupervisor(store, 25_000)
   const run = (name, mode, cancellation) => supervisor.run({
     generation, mode, signal: cancellation?.signal ?? AbortSignal.timeout(35_000),
-    create: projection => makeDriver(name, mode, projection, cancellation),
+    create: projection => create(name, { mode, cwd: '/workspace', argv: ['/bin/sh', '-ec', payloads[name]] }, projection, {
+      cancellation, expectedLog: name === 'write' ? /descendant-live/ : undefined,
+    }),
   })
-  assert.equal(await run('write', 'workspace-write'), 7)
+  assert.equal((await run('write', 'workspace-write')).exitCode, 7)
   const updated = await store.get(key)
   assert.equal(Buffer.from(updated.body).toString(), 'updated')
   assert.notEqual(updated.version, original.version)
-  assert.equal(await run('read', 'read-only'), 0)
+  assert.equal((await run('read', 'read-only')).exitCode, 0)
   assert.equal((await store.get(key)).version, updated.version)
   const cancel = new AbortController()
   const timeout = setTimeout(() => cancel.abort(new Error('cancellation probe did not reach the write')), 35_000)
@@ -249,12 +47,4 @@ try {
   assert.deepEqual(await store.get(key), committed)
   assert.ok(await store.activeExecution())
   console.log('gVisor supervisor: nonzero exit, read-only denial, cancellation, and invalid projection rejection passed')
-} finally {
-  try {
-    const owned = JSON.parse(await kubectl(['get', 'namespace', ns, '-o', 'json']))
-    assert.equal(owned.metadata.labels['seamfold.run'], runId)
-    await kubectl(['delete', 'namespace', ns, '--wait=true', '--timeout=25s'])
-  } finally {
-    if (observerInstalled) await node(`rm -f '${observer}'`)
-  }
-}
+})
