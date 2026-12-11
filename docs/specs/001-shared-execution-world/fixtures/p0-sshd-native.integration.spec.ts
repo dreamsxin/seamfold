@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict'
+import { createHash, randomBytes } from 'node:crypto'
+import { mkdtemp, readFile, rm, writeFile, chmod, mkdir, stat as statFile } from 'node:fs/promises'
+import { createServer, createConnection } from 'node:net'
+import { homedir, tmpdir, userInfo } from 'node:os'
+import { dirname, join } from 'node:path'
+import { spawn, spawnSync } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { SshConnection } from '@deepseek-ai/dsh-ssh'
+import SshSandboxProvider from '@deepseek-ai/dsh-sandbox-ssh'
+import SshSubprocessRuntime from '@deepseek-ai/dsh-subprocess-ssh'
+import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import * as FsPolicy from '@deepseek-ai/dsh-fs-observation-policy'
+import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
+import * as ToolBash from '@deepseek-ai/dsh-tool-bash'
+import * as BashEnv from '@deepseek-ai/dsh-shell-env'
+import SandboxBashExecutor from '@deepseek-ai/dsh-bash-sandbox'
+import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
+import { expect, it } from 'vitest'
+import { DshOssFileSystem } from './oss-fs/src/dsh-filesystem.ts'
+import { OssWorkspaceStore } from './oss-fs/src/oss-workspace-store.ts'
+import { P0HttpWorkspaceObjects, startP0WorkspaceObjectsServer } from './p0-ssh-workspace-objects.mjs'
+
+function required(name: string): string {
+  const value = process.env[name]
+  if (!value) throw new Error(`Missing local integration prerequisite ${name}`)
+  return value
+}
+
+async function execute(binary: string, args: string[], timeoutMs = 10_000): Promise<void> {
+  const child = spawn(binary, args, { stdio: 'ignore', windowsHide: true })
+  const closed = new Promise<void>((resolve, reject) => {
+    child.once('error', reject)
+    child.once('close', code => code === 0 ? resolve() : reject(new Error(`${binary} exited ${code}`)))
+  })
+  await Promise.race([closed, delay(timeoutMs).then(() => { child.kill('SIGKILL'); throw new Error(`${binary} timed out`) })])
+}
+
+async function freeLoopbackPort(): Promise<number> {
+  const server = createServer()
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => resolve())
+  })
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  await new Promise<void>(resolve => server.close(() => resolve()))
+  return address.port
+}
+
+async function waitForLoopback(port: number, sshdProcess: ReturnType<typeof spawn>, logs: () => string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (sshdProcess.exitCode !== null) throw new Error(`isolated sshd exited ${sshdProcess.exitCode}: ${logs()}`)
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const socket = createConnection({ host: '127.0.0.1', port })
+        socket.once('connect', () => { socket.destroy(); resolve() })
+        socket.once('error', reject)
+      })
+      return
+    } catch { await delay(100) }
+  }
+  throw new Error(`isolated OpenSSH server did not become ready: ${logs()}`)
+}
+
+it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback OpenSSH, injected helper and real gVisor execution Pods', async () => {
+  const sshd = required('SEAMFOLD_P0_SSHD')
+  const sshdRoot = required('SEAMFOLD_P0_SSHD_ROOT')
+  const sshdLibrary = required('SEAMFOLD_P0_SSHD_LIBRARY')
+  const node = required('SEAMFOLD_P0_NODE')
+  const tsxLoader = required('SEAMFOLD_P0_TSX_LOADER')
+  const observer = required('SEAMFOLD_P0_OBSERVER_WIN')
+  const imageId = required('SEAMFOLD_P0_BASH_IMAGE_ID')
+  const repo = required('SEAMFOLD_REPO')
+  const fixture = dirname(fileURLToPath(import.meta.url))
+  const helper = join(fixture, 'p0-ssh-live-helper.ts')
+  const workspace = 'synthetic/p0-openssh'
+  const sessionId = brandString<SessionId>('p0-openssh-native')
+  const objectServer = await startP0WorkspaceObjectsServer()
+  const scratch = await mkdtemp(join(tmpdir(), 'seamfold-p0-sshd-live-'))
+  const sshDirectory = join(homedir(), '.ssh')
+  const sshConfig = join(sshDirectory, 'config')
+  const originalSshConfig = await readFile(sshConfig).catch(() => undefined)
+  const originalSshConfigMode = await statFile(sshConfig).then(value => value.mode & 0o777).catch(() => undefined)
+  const sshdConfig = join(scratch, 'sshd_config')
+  const passwdOverlay = join(scratch, 'passwd')
+  const groupOverlay = join(scratch, 'group')
+  const runtimeDir = join(scratch, 'runtime')
+  const sshdPid = join(scratch, 'sshd.pid')
+  const hostKey = join(scratch, 'host_ed25519')
+  const clientKey = join(scratch, 'client_ed25519')
+  const authorized = join(scratch, 'authorized_keys')
+  const nodeConfig = join(scratch, 'helper-config.json')
+  const nodeWrapper = join(scratch, 'node-wrapper')
+  const helperLog = join(scratch, 'helper.log')
+  const port = await freeLoopbackPort()
+  const username = userInfo().username
+  let sshdProcess: ReturnType<typeof spawn> | undefined
+  const sshdOutput: Buffer[] = []
+  let client: Context | undefined
+  let dshHome: string | undefined
+
+  try {
+    const host = spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', hostKey], { encoding: 'utf8' })
+    if (host.status !== 0) throw new Error(`sshd host key generation failed: ${host.stderr}`)
+    const identity = spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', clientKey], { encoding: 'utf8' })
+    if (identity.status !== 0) throw new Error(`ephemeral client key generation failed: ${identity.stderr}`)
+    await writeFile(authorized, await readFile(`${clientKey}.pub`, 'utf8'), { mode: 0o600 })
+    await mkdir(sshDirectory, { recursive: true, mode: 0o700 })
+    const hostKeyParts = (await readFile(`${hostKey}.pub`, 'utf8')).trim().split(/\s+/)
+    await writeFile(join(sshDirectory, 'known_hosts'), `[127.0.0.1]:${port} ${hostKeyParts[0]} ${hostKeyParts[1]}\n`, { mode: 0o600 })
+    const temporaryHostConfig = `Host seamfold-p0-loopback\n  HostName 127.0.0.1\n  Port ${port}\n  User ${username}\n  IdentityFile ${clientKey}\n  IdentitiesOnly yes\n  IdentityAgent none\n  UserKnownHostsFile ${join(sshDirectory, 'known_hosts')}\n  StrictHostKeyChecking yes\n`;
+    await writeFile(sshConfig, Buffer.concat([Buffer.from(temporaryHostConfig), originalSshConfig ?? Buffer.alloc(0)]), { mode: 0o600 })
+    const systemPasswd = await readFile('/etc/passwd', 'utf8')
+    const systemGroup = await readFile('/etc/group', 'utf8')
+    assert.ok(!systemPasswd.split('\n').some(line => line.startsWith('sshd:')))
+    await writeFile(passwdOverlay, `${systemPasswd.trimEnd()}\nsshd:x:65533:65533:OpenSSH privilege separation:/nonexistent:/usr/sbin/nologin\n`, { mode: 0o644 })
+    await writeFile(groupOverlay, `${systemGroup.trimEnd()}\nsshd:x:65533:\n`, { mode: 0o644 })
+    await mkdir(runtimeDir, { mode: 0o700 })
+    await writeFile(sshdConfig, [
+      `Port ${port}`, 'ListenAddress 127.0.0.1', `HostKey ${hostKey}`, `PidFile ${sshdPid}`,
+      `AuthorizedKeysFile ${authorized}`, 'StrictModes no', 'UsePAM no',
+      'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'PubkeyAuthentication yes',
+      `AllowUsers ${username}`, 'AllowTcpForwarding yes', 'AllowStreamLocalForwarding local',
+      'AllowAgentForwarding no', 'X11Forwarding no', 'PermitTTY no', 'UseDNS no', 'LogLevel DEBUG3', '',
+    ].join('\n'), { mode: 0o600 })
+
+    const driver = join(repo, 'docs/specs/001-shared-execution-world/fixtures/p0-gvisor-driver.mjs')
+    const config = {
+      endpoint: objectServer.endpoint, token: objectServer.token, workspace, generation: 1,
+      observer, driver, imageId, image: 'seamfold-p0-bash-probe:20261211',
+    }
+    await writeFile(nodeConfig, JSON.stringify(config), { mode: 0o600 })
+    const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
+    const kubectl = spawnSync('which', ['kubectl.exe'], { encoding: 'utf8' })
+    const wsl = spawnSync('which', ['wsl.exe'], { encoding: 'utf8' })
+    // The helper's trusted local runtime driver invokes Windows kubectl.exe/wsl.exe.
+    const toolsPath = [...new Set([
+      ...(kubectl.status === 0 ? [dirname(kubectl.stdout.trim())] : []),
+      ...(wsl.status === 0 ? [dirname(wsl.stdout.trim())] : []),
+    ])].join(':')
+    const wrapper = [
+      '#!/bin/sh', 'set -eu', 'test "$#" -eq 2', 'test "$1" = --disable-sigusr1', 'shift',
+      `export PATH=${quote(`$PATH:${toolsPath}`)}`,
+      `export SEAMFOLD_P0_HELPER_CONFIG=${quote(nodeConfig)}`,
+      `export TSX_TSCONFIG_PATH=${quote(join(process.cwd(), 'tsconfig.base.json'))}`,
+      `echo helper-wrapper-started >>${quote(helperLog)}`,
+      `exec ${quote(node)} --import ${quote(tsxLoader)} "$@" 2>>${quote(helperLog)}`, '',
+    ].join('\n')
+    await writeFile(nodeWrapper, wrapper, { mode: 0o700 })
+    await chmod(nodeWrapper, 0o700)
+
+    const serverCommand = `set -eu; export LD_LIBRARY_PATH=${quote(sshdLibrary)}; mount --bind ${quote(join(sshdRoot, 'usr/lib/openssh'))} /usr/lib/openssh; mount --bind ${quote(passwdOverlay)} /etc/passwd; mount --bind ${quote(groupOverlay)} /etc/group; mount --bind ${quote(runtimeDir)} /run/sshd; chown root:root /run/sshd; chmod 0755 /run/sshd; getent passwd sshd >&2 || true; grep '^sshd:' /etc/passwd >&2 || true; exec ${quote(sshd)} -D -e -f ${quote(sshdConfig)}`
+    sshdProcess = spawn('wsl.exe', [
+      '-d', 'Ubuntu-26.04', '-u', 'root', '--', 'unshare', '--mount', '--propagation', 'private', '--', 'sh', '-lc', serverCommand,
+    ], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    sshdProcess.stdout.on('data', chunk => sshdOutput.push(Buffer.from(chunk)))
+    sshdProcess.stderr.on('data', chunk => sshdOutput.push(Buffer.from(chunk)))
+    await waitForLoopback(port, sshdProcess, () => Buffer.concat(sshdOutput).toString('utf8').slice(-4000))
+    const sshProbe = spawnSync('ssh', ['-F', join(sshDirectory, 'config'), '-vvv', 'seamfold-p0-loopback', 'true'], { encoding: 'utf8' })
+    if (sshProbe.status !== 0) throw new Error(`isolated SSH authentication failed: ${sshProbe.stderr}\n${Buffer.concat(sshdOutput).toString('utf8')}`)
+
+    const store = new OssWorkspaceStore(new P0HttpWorkspaceObjects(objectServer.endpoint, objectServer.token), workspace)
+    await store.advanceGeneration(0)
+    client = new Context()
+    await client.plugin(ctx => {
+      ctx.provide('objectStore', store)
+      ctx.provide('workspaceExecution', {
+        pathFor: (prefix: string, relative: string) => prefix === workspace ? `/workspace${relative ? `/${relative}` : ''}` : undefined,
+      })
+    })
+    await client.plugin(DshOssFileSystem, { workspacePrefix: workspace, executionRoot: '/workspace' })
+    await mountAgentLoopTestDependencies(client, { workingDirectory: true, systemPrompt: { includeRuntimeContext: false } })
+    dshHome = await mkdtemp(join(tmpdir(), 'seamfold-p0-ssh-env-'))
+    const helperHash = createHash('sha256').update(await readFile(helper)).digest('hex')
+    try {
+      await client.plugin(SshConnection, {
+        host: 'seamfold-p0-loopback', launch: { kind: 'node-script', node: nodeWrapper },
+        helper, helperHash, workspace: '/workspace', requestTimeoutMs: 90_000, leaseMs: 30_000,
+      })
+    } catch (error) {
+      const helperErrors = await readFile(helperLog, 'utf8').catch(() => '')
+      const serverErrors = Buffer.concat(sshdOutput).toString('utf8')
+      throw new Error(`OpenSSH P0 helper startup failed: ${String(error)}\nhelper: ${helperErrors}\nsshd: ${serverErrors}`)
+    }
+    await client.plugin(SshSandboxProvider)
+    await client.plugin(SshSubprocessRuntime)
+    await client.plugin(BashEnv, { dshHome })
+    await client.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: '/workspace' })
+    await client.plugin(SandboxBashExecutor, { cwd: '/workspace', timeoutMs: 90_000 })
+    await client.plugin(FsPolicy)
+    await client.plugin(ToolFs, { applyPatch: false, readImage: false })
+    await client.plugin(ToolBash, { enableRunInBackground: false, promoteOnTimeout: false })
+    const harness = await mountAgentLoopTestHarness(client)
+    const agent = await harness.create(sessionId, {}, { cwd: '/workspace' })
+    let callId = 0
+    const call = (name: string, args: unknown) => executeModelToolFixture(client!, {
+      name, arguments: args, agent, callId: brandString<ToolCallId>(`openssh-p0-${++callId}`),
+      signal: new AbortController().signal,
+    })
+    const key = `${workspace}/sample.txt`
+    expect((await call('write', { file_path: 'sample.txt', content: 'before' })).isError).toBe(false)
+    const readCommand = await call('bash', { command: 'cat sample.txt', description: 'OpenSSH gVisor read' })
+    expect(readCommand.error, `${JSON.stringify(readCommand.error)}\n${Buffer.concat(sshdOutput).toString('utf8')}`).toBeUndefined()
+    const helperTrace = await readFile(helperLog, 'utf8').catch(() => '')
+    expect(readCommand.value, `${JSON.stringify(readCommand.value)}\n${helperTrace}`).toMatchObject({ exitCode: 0, stdout: { text: 'before' } })
+    expect((await call('bash', { command: "printf 'updated' > sample.txt", description: 'OpenSSH gVisor update' })).isError).toBe(false)
+    expect((await call('edit', { file_path: 'sample.txt', old_string: 'before', new_string: 'stale' })).error)
+      .toMatchObject({ info: { code: 'FS_STALE_VERSION' } })
+    expect(Buffer.from((await store.get(key))!.body).toString()).toBe('updated')
+    expect((await call('bash', { command: "printf 'created' > generated.txt", description: 'OpenSSH gVisor create' })).isError).toBe(false)
+    expect(JSON.stringify((await call('read', { file_path: 'generated.txt' })).content)).toContain('created')
+    expect(await store.activeExecution()).toBeUndefined()
+  } finally {
+    await client?.fiber.dispose()
+    if (originalSshConfig === undefined) await rm(sshConfig, { force: true })
+    else {
+      await writeFile(sshConfig, originalSshConfig, { mode: originalSshConfigMode ?? 0o600 })
+      await chmod(sshConfig, originalSshConfigMode ?? 0o600)
+    }
+    if (sshdProcess) {
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, 2_000)
+        timer.unref()
+        sshdProcess!.once('close', () => { clearTimeout(timer); resolve() })
+        sshdProcess!.kill('SIGTERM')
+      })
+    }
+    await objectServer.close()
+    await rm(scratch, { recursive: true, force: true })
+    if (dshHome) await rm(dshHome, { recursive: true, force: true })
+  }
+}, 240_000)
