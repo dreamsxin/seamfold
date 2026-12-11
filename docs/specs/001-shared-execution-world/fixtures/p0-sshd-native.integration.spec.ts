@@ -21,7 +21,7 @@ import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import * as ToolBash from '@deepseek-ai/dsh-tool-bash'
 import * as BashEnv from '@deepseek-ai/dsh-shell-env'
 import SandboxBashExecutor from '@deepseek-ai/dsh-bash-sandbox'
-import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
+import SandboxPolicy, { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import { expect, it } from 'vitest'
 import { DshOssFileSystem } from './oss-fs/src/dsh-filesystem.ts'
 import { OssWorkspaceStore } from './oss-fs/src/oss-workspace-store.ts'
@@ -80,8 +80,11 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
   const repo = required('SEAMFOLD_REPO')
   const fixture = dirname(fileURLToPath(import.meta.url))
   const helper = join(fixture, 'p0-ssh-live-helper.ts')
+  const workspaceRoot = join(await mkdtemp(join(tmpdir(), 'seamfold-p0-ssh-workspace-')), 'workspace')
+  await mkdir(workspaceRoot, { recursive: true, mode: 0o700 })
   const workspace = 'synthetic/p0-openssh'
   const sessionId = brandString<SessionId>('p0-openssh-native')
+  let expectedMode: 'read-only' | 'workspace-write' = 'workspace-write'
   const objectServer = await startP0WorkspaceObjectsServer()
   const scratch = await mkdtemp(join(tmpdir(), 'seamfold-p0-sshd-live-'))
   const sshDirectory = join(homedir(), '.ssh')
@@ -100,6 +103,7 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
   const clientKey = join(scratch, 'client_ed25519')
   const authorized = join(scratch, 'authorized_keys')
   const nodeConfig = join(scratch, 'helper-config.json')
+  const helperModes = join(scratch, 'helper-modes.log')
   const nodeWrapper = join(scratch, 'node-wrapper')
   const helperLog = join(scratch, 'helper.log')
   const port = await freeLoopbackPort()
@@ -137,7 +141,7 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
     const driver = join(repo, 'docs/specs/001-shared-execution-world/fixtures/p0-gvisor-driver.mjs')
     const config = {
       endpoint: objectServer.endpoint, token: objectServer.token, workspace, generation: 1,
-      observer, driver, imageId, image: 'seamfold-p0-bash-probe:20261211',
+      observer, driver, imageId, image: 'seamfold-p0-bash-probe:20261211', traceFile: helperModes, workspaceRoot,
     }
     await writeFile(nodeConfig, JSON.stringify(config), { mode: 0o600 })
     const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
@@ -175,33 +179,34 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
     await client.plugin(ctx => {
       ctx.provide('objectStore', store)
       ctx.provide('workspaceExecution', {
-        pathFor: (prefix: string, relative: string) => prefix === workspace ? `/workspace${relative ? `/${relative}` : ''}` : undefined,
+        pathFor: (prefix: string, relative: string) => prefix === workspace ? `${workspaceRoot}${relative ? `/${relative}` : ''}` : undefined,
       })
     })
-    await client.plugin(DshOssFileSystem, { workspacePrefix: workspace, executionRoot: '/workspace' })
+    await client.plugin(DshOssFileSystem, { workspacePrefix: workspace, executionRoot: workspaceRoot })
     await mountAgentLoopTestDependencies(client, { workingDirectory: true, systemPrompt: { includeRuntimeContext: false } })
     dshHome = await mkdtemp(join(tmpdir(), 'seamfold-p0-ssh-env-'))
     const helperHash = createHash('sha256').update(await readFile(helper)).digest('hex')
     try {
       await client.plugin(SshConnection, {
         host: 'seamfold-p0-loopback', launch: { kind: 'node-script', node: nodeWrapper },
-        helper, helperHash, workspace: '/workspace', requestTimeoutMs: 90_000, leaseMs: 30_000,
+        helper, helperHash, workspace: workspaceRoot, requestTimeoutMs: 90_000, leaseMs: 30_000,
       })
     } catch (error) {
       const helperErrors = await readFile(helperLog, 'utf8').catch(() => '')
+      const modeEvents = await readFile(helperModes, 'utf8').catch(() => '')
       const serverErrors = Buffer.concat(sshdOutput).toString('utf8')
       throw new Error(`OpenSSH P0 helper startup failed: ${String(error)}\nhelper: ${helperErrors}\nsshd: ${serverErrors}`)
     }
     await client.plugin(SshSandboxProvider)
     await client.plugin(SshSubprocessRuntime)
     await client.plugin(BashEnv, { dshHome })
-    await client.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: '/workspace' })
-    await client.plugin(SandboxBashExecutor, { cwd: '/workspace', timeoutMs: 90_000 })
+    await client.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot })
+    await client.plugin(SandboxBashExecutor, { cwd: workspaceRoot, timeoutMs: 90_000 })
     await client.plugin(FsPolicy)
     await client.plugin(ToolFs, { applyPatch: false, readImage: false })
     await client.plugin(ToolBash, { enableRunInBackground: false, promoteOnTimeout: false })
     const harness = await mountAgentLoopTestHarness(client)
-    const agent = await harness.create(sessionId, {}, { cwd: '/workspace' })
+    const agent = await harness.create(sessionId, {}, { cwd: workspaceRoot })
     let callId = 0
     const call = (name: string, args: unknown) => executeModelToolFixture(client!, {
       name, arguments: args, agent, callId: brandString<ToolCallId>(`openssh-p0-${++callId}`),
@@ -210,7 +215,9 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
     const key = `${workspace}/sample.txt`
     expect((await call('write', { file_path: 'sample.txt', content: 'before' })).isError).toBe(false)
     const readCommand = await call('bash', { command: 'cat sample.txt', description: 'OpenSSH gVisor read' })
-    expect(readCommand.error, `${JSON.stringify(readCommand.error)}\n${Buffer.concat(sshdOutput).toString('utf8')}`).toBeUndefined()
+    const modeTraceNow = await readFile(helperModes, 'utf8').catch(() => '')
+    if (readCommand.error) console.error('SSH P0 diagnostic', readCommand.error, readCommand.error.info, readCommand.error.cause)
+    expect(readCommand.error, `${JSON.stringify(readCommand.error, (key, value) => key === 'cause' ? String(value) : value)}\n${modeTraceNow}\n${await readFile(helperLog, 'utf8').catch(() => '')}\n${Buffer.concat(sshdOutput).toString('utf8').slice(-1200)}`).toBeUndefined()
     const helperTrace = await readFile(helperLog, 'utf8').catch(() => '')
     expect(readCommand.value, `${JSON.stringify(readCommand.value)}\n${helperTrace}`).toMatchObject({ exitCode: 0, stdout: { text: 'before' } })
     expect((await call('bash', { command: "printf 'updated' > sample.txt", description: 'OpenSSH gVisor update' })).isError).toBe(false)
@@ -222,9 +229,21 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
     const editedRead = await call('bash', { command: 'cat sample.txt', description: 'OpenSSH gVisor edited read' })
     expect(editedRead.error, JSON.stringify(editedRead.error)).toBeUndefined()
     expect(editedRead.value).toMatchObject({ exitCode: 0, stdout: { text: 'edited' } })
+    const editedVersion = (await store.get(key))!.version
+    setSandboxMode(agent.session, 'read-only')
+    expectedMode = 'read-only'
+    const denied = await call('bash', { command: "printf 'denied' > sample.txt", description: 'OpenSSH gVisor read-only denial' })
+    expect(denied.error, JSON.stringify(denied.error)).toBeUndefined()
+    expect(denied.value).toMatchObject({ exitCode: 1, sandbox: { mode: 'read-only', denied: true, enforcement: 'full' } })
+    expect((await store.get(key))!.version).toBe(editedVersion)
+    setSandboxMode(agent.session, 'workspace-write')
+    expectedMode = 'workspace-write'
     expect((await call('bash', { command: "printf 'created' > generated.txt", description: 'OpenSSH gVisor create' })).isError).toBe(false)
     expect(JSON.stringify((await call('read', { file_path: 'generated.txt' })).content)).toContain('created')
     expect(await store.activeExecution()).toBeUndefined()
+    const modeTrace = await readFile(helperModes, 'utf8')
+    expect(modeTrace).toContain('read-only 1\n')
+    expect(modeTrace).toContain('workspace-write 1\n')
   } finally {
     await client?.fiber.dispose()
     if (originalSshConfig === undefined) await rm(sshConfig, { force: true })

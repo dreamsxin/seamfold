@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { appendFile, readFile } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
@@ -12,33 +12,54 @@ import { runSshHelper } from '../../src/helper.ts'
 
 const configuration = JSON.parse(await readFile(process.env.SEAMFOLD_P0_HELPER_CONFIG, 'utf8'))
 const { withDockerDesktopProbe } = await import(pathToFileURL(configuration.driver).href)
+const workspaceRoot = configuration.workspaceRoot
 const store = new OssWorkspaceStore(new P0HttpWorkspaceObjects(configuration.endpoint, configuration.token), configuration.workspace)
 const supervisor = new WorkspaceExecutionSupervisor(store, 30_000)
+const trace = (...items: unknown[]) => configuration.traceFile && appendFile(configuration.traceFile, `${items.map(String).join(' ')}\n`, { mode: 0o600 }).catch(() => undefined)
 
-await withDockerDesktopProbe(configuration.observer, { image: configuration.image, imageId: configuration.imageId }, async ({ create }) => {
+await withDockerDesktopProbe(configuration.observer, { image: configuration.image, imageId: configuration.imageId, workspaceRoot }, async ({ create }) => {
   const createServices = async () => {
+    await trace('services-factory')
     const ctx = new Context()
     const fibers = [await ctx.plugin(SessionProjectionRegistry)]
     fibers.push(await ctx.plugin(ctx => {
       ctx.provide('objectStore', store)
       ctx.provide('workspaceExecution', {
         pathFor: (workspace, relativePath) => workspace === configuration.workspace
-          ? `/workspace${relativePath ? `/${relativePath}` : ''}` : undefined,
+          ? `${workspaceRoot}${relativePath ? `/${relativePath}` : ''}` : undefined,
       })
     }))
-    fibers.push(await ctx.plugin(SandboxPolicyService, { mode: 'workspace-write', workspaceRoot: '/workspace' }))
+    fibers.push(await ctx.plugin(SandboxPolicyService, { mode: 'workspace-write', workspaceRoot }))
     fibers.push(await ctx.plugin(DshOssFileSystem, {
-      workspacePrefix: configuration.workspace, executionRoot: '/workspace', defaultSandboxMode: 'workspace-write',
+      workspacePrefix: configuration.workspace, executionRoot: workspaceRoot, defaultSandboxMode: 'workspace-write',
     }))
     const pair = createProjectedDshProviders({
-      workspace: configuration.workspace, root: '/workspace', sessionId: undefined, supervisor,
+      workspace: configuration.workspace, root: workspaceRoot, sessionId: undefined, supervisor,
       pathFor: (workspace, relativePath) => workspace === configuration.workspace
-        ? `/workspace${relativePath ? `/${relativePath}` : ''}` : undefined,
+        ? `${workspaceRoot}${relativePath ? `/${relativePath}` : ''}` : undefined,
       generation: () => configuration.generation,
-      create: (call, projection, executionId, output) =>
-        create(`ssh-${executionId.slice(0, 8)}`, call, projection, { output }),
+      create: (call, projection, executionId, output) => {
+        void trace(call.mode, call.generation)
+        const driver = create(`ssh-${executionId.slice(0, 8)}`, call, projection, { output })
+        void trace('driver-made', call.cwd, call.stdin === undefined ? 'no-stdin' : `stdin-${call.stdin.length}`)
+        return {
+          ...driver,
+          prepare: async signal => { await trace('prepare', call.mode); return driver.prepare(signal) },
+          execute: async signal => { await trace('execute', call.mode, call.cwd, JSON.stringify(call.argv)); return driver.execute(signal) },
+          stopAndConfirm: async signal => { await trace('stop'); try { return await driver.stopAndConfirm(signal) } catch (error) { await trace('stop-error', error?.stack ?? String(error)); throw error } },
+          capture: async signal => { await trace('capture'); try { return await driver.capture(signal) } catch (error) { await trace('capture-error', error?.stack ?? String(error)); throw error } },
+          dispose: async signal => { await trace('dispose'); try { return await driver.dispose(signal) } catch (error) { await trace('dispose-error', error?.stack ?? String(error)); throw error } },
+        }
+      },
     })
-    fibers.push(await ctx.plugin(pair.ProjectedSandboxProvider))
+    class TracedProjectedSandboxProvider extends pair.ProjectedSandboxProvider {
+      override async confine(argv: readonly string[], policy: import('@deepseek-ai/dsh-sandbox').SandboxPolicy, signal?: AbortSignal) {
+        await trace('confine', policy.mode, policy.workspaceRoot, policy.sessionId, JSON.stringify(argv))
+        try { return await super.confine(argv, policy, signal) }
+        catch (error) { await trace('confine-error', String(error)); throw error }
+      }
+    }
+    fibers.push(await ctx.plugin(TracedProjectedSandboxProvider))
     fibers.push(await ctx.plugin(pair.ProjectedSubprocessRuntime))
     return { ctx, close: async () => { for (const fiber of fibers.reverse()) await fiber.dispose() } }
   }

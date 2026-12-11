@@ -30,11 +30,13 @@ async function command(binary, args, { input, signal = AbortSignal.timeout(30_00
 }
 
 /** Operator probe using a disposable namespace and the local node observer. */
-export async function withDockerDesktopProbe(sourcePath, { image, imageId }, run) {
+export async function withDockerDesktopProbe(sourcePath, { image, imageId, workspaceRoot = '/workspace' }, run) {
   const source = sourcePath?.replaceAll('\\', '/')
   assert.match(source ?? '', /^[dD]:\/[a-zA-Z0-9/_.-]+$/)
   assert.ok(!source.split('/').includes('..'))
   assert.match(imageId, /^sha256:[a-f0-9]{64}$/)
+  assert.match(workspaceRoot, /^\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/)
+  assert.ok(!workspaceRoot.split('/').includes('..'))
   const runId = randomUUID()
   const ns = `seamfold-p0-${runId}`
   const observer = `/usr/local/bin/${ns}-observer`
@@ -66,8 +68,8 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId }, run
     assert.match(name, /^[a-z][a-z0-9-]*[a-z0-9]$/)
     assert.ok(name.length < 30)
     assert.ok(call.mode === 'read-only' || call.mode === 'workspace-write')
-    assert.ok(call.cwd === '/workspace' || call.cwd.startsWith('/workspace/'))
-    assert.equal(call.stdin, undefined, 'the operator probe uses no stdin')
+    assert.ok(call.cwd === workspaceRoot || call.cwd.startsWith(`${workspaceRoot}/`))
+    assert.ok(call.stdin === undefined || call.stdin.length === 0, 'non-empty model stdin needs a separate audited projection')
     const command = [
       '/bin/sh', '-ec', 'while [ ! -f /control/start ]; do sleep 0.1; done; cd -- "$1"; shift; exec "$@"',
       'seamfold-probe', call.cwd, ...call.argv,
@@ -84,7 +86,7 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId }, run
             name: 'command', image, imagePullPolicy: 'Never', securityContext: restricted,
             command, env,
             volumeMounts: [
-              { name: 'projection', mountPath: '/workspace', readOnly: call.mode === 'read-only' },
+              { name: 'projection', mountPath: workspaceRoot, readOnly: call.mode === 'read-only' },
               { name: 'control', mountPath: '/control', readOnly: true },
               { name: 'scratch-mask', mountPath: '/tmp', readOnly: true },
               { name: 'scratch-mask', mountPath: '/dev/shm', readOnly: true },

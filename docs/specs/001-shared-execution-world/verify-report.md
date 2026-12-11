@@ -13,12 +13,12 @@
 
 | 需求 | 验收条件 | 证据 | 结论 |
 | --- | --- | --- | --- |
-| `REQ-001` | `write` 后原生 `bash` 立即读到 A | 候选 A 的真实 gVisor Pod 在 Bash 读取初始内容，随后由 `read` 确认同一存储内容。后端为内存 OSS。 | 候选 A 合成存储通过；真实 OSS/B 待验收 |
-| `REQ-002` | `edit` 后原生 `bash` 立即读到 B | 候选 A 的真实 gVisor Pod 在原生 `edit` 后读取更新内容。后端为内存 OSS。 | 候选 A 合成存储通过；真实 OSS/B 待验收 |
-| `REQ-003` | `bash` 创建后原生 `read` 读到内容 | 候选 A 的真实 gVisor Pod 创建文件并由原生 `read` 立即读回。后端为内存 OSS。 | 候选 A 合成存储通过；真实 OSS/B 待验收 |
-| `REQ-004` | 旧观察的 `edit` 返回 `FS_STALE_VERSION` 且保留 Bash 写入 | 候选 A 的真实 gVisor Pod 修改文件，持有旧观察的 `edit` 返回 `FS_STALE_VERSION` 且 Bash 更新保留。后端为内存 OSS。 | 候选 A 合成存储通过；真实 OSS/B 待验收 |
-| `REQ-005` | 无法映射路径在 shell 启动前返回可区分错误 | 撤销候选 A 的实际工作区绑定后原生 Bash 返回 `FS_PERMISSION_DENIED`；shell `spawn` 和 gVisor Pod 均未启动。 | 候选 A 通过；真实 OSS/B 待验收 |
-| `REQ-006` | 原生 schema 兼容、实际 Provider 路由同一工作区、无租户字段 | 锁定 DSH schema 快照一致；原生工具经配对 Provider 路由到同一候选 A 工作区，含 gVisor 实际镜像和容器身份。schema 无租户参数。 | 候选 A 合成存储通过；真实 OSS/B 待验收 |
+| `REQ-001` | `write` 后原生 `bash` 立即读到 A | 候选 A 的真实 gVisor 和候选 B 的 OpenSSH→gVisor Pod 都在 `write` 后读取初始内容，随后 `read` 确认。同一轮均使用合成对象后端。 | A/B 合成对象对照通过；真实 OSS 待验收 |
+| `REQ-002` | `edit` 后原生 `bash` 立即读到 B | 候选 A 的真实 gVisor 与候选 B 的 loopback OpenSSH/gVisor 均在 `edit` 后读取更新内容。对象后端为合成服务。 | A/B 合成对象对照通过；真实 OSS 待验收 |
+| `REQ-003` | `bash` 创建后原生 `read` 读到内容 | 候选 A、B 的真实 gVisor 命令 Pod 创建文件并由原生 `read` 读回；后端均为本地合成对象传输。 | A/B 合成对象对照通过；真实 OSS 待验收 |
+| `REQ-004` | 旧观察的 `edit` 返回 `FS_STALE_VERSION` 且保留 Bash 写入 | 候选 A、B 的真实 gVisor 命令更新被发布；持旧观察的原生 `edit` 返回 `FS_STALE_VERSION`，新内容保留。使用合成对象后端。 | A/B 合成对象对照通过；真实 OSS 待验收 |
+| `REQ-005` | 无法映射路径在 shell 启动前返回可区分错误 | 候选 A、B 均撤销实际工作区绑定并由原生 Bash 收到 `FS_PERMISSION_DENIED`；shell `spawn` 与 gVisor Pod 数未增加。 | A/B 通过；真实 OSS 待验收 |
+| `REQ-006` | 原生 schema 兼容、实际 Provider 路由同一工作区、无租户字段 | A、B 使用锁定原生 DSH schema。B 实际路径为本机 OpenSSH/helper→provider pair→gVisor Pod；模型 schema 无租户参数。两条候选的存储均为合成对象。 | A/B 本地装配对照通过；真实 OSS 和生产部署待验收 |
 
 ## 已执行检查
 
@@ -209,7 +209,7 @@ pnpm exec vitest run --maxWorkers=2 \
 - 已使用用户态解包的临时 `openssh-server`，未执行系统级安装或启用服务。`sshd` 仅绑定 loopback 动态端口，使用独立 host/client Ed25519 key 和密钥校验 host key。用独立 mount namespace 临时挂载 OpenSSH session 二进制和 privilege-separation 所需账号/运行目录，不改系统 `/etc/passwd`、`/etc/group` 或 `/run/sshd`。
 - `SshConnection` 经真实 OpenSSH 启动锁定 DSH 的 node-script helper。helper 装配候选配对 Provider 与主管，然后通过既有 RPC 和已认证 Unix socket stream 将原生 DSH subprocess 请求路由到真实 gVisor Pod。
 - 同一 DSH 会话验证 `write → Bash read`、`Bash update → stale edit`、成功 `edit → Bash read`、`Bash create → read`。旧观察的 `edit` 返回 `FS_STALE_VERSION`，已确认内容未丢失。命令退出和投影发布均由主管处理。
-- 临时对象服务仅在 WSL loopback 提供随机 bearer-token HTTP API，支持本轮日志所需的条件追加；命令 Pod 使用默认拒绝 NetworkPolicy，不持有 token 或云凭据。对象存储不是 Alibaba OSS。本轮通过 OpenSSH、helper、原生 DSH、真实 gVisor 执行和临时提交服务端到端对照，但仍不能替代 `TASK-004`/`TASK-010` 的非生产 OSS 正式验收。
+- 临时对象服务仅在 WSL loopback 提供随机 bearer-token HTTP API，支持本轮日志所需的条件追加；命令 Pod 使用默认拒绝 NetworkPolicy，不持有 token 或云凭据。对象存储不是 Alibaba OSS。本轮通过 OpenSSH、helper、原生 DSH、真实 gVisor 执行和临时提交服务端到端对照。另在同一原生 DSH helper 会话切换 `workspace-write → read-only`：远程 Bash 可读已发布文件，覆盖被实际只读 volume mount 拒绝，主管发布原位副作用后存储版本与切换前相同。helper trace 确认每次 sandbox RPC 收到的 mode/世代。此结果仍不能替代 `TASK-004`/`TASK-010` 的非生产 OSS 正式验收。
 
 ### loopback OpenSSH / gVisor 复现
 
