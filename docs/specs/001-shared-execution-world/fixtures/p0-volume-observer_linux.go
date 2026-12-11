@@ -123,6 +123,11 @@ func seed(root *os.Root) error {
 		if err := root.Lchown(name, executorUID, executorUID); err != nil {
 			return err
 		}
+		// kubelet's fsGroup can make a new subdirectory inherit setgid.
+		// Normalize the seed before the command container's gate opens.
+		if err := root.Chmod(name, 0755); err != nil {
+			return err
+		}
 	}
 	return nil
 }
