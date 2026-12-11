@@ -17,7 +17,7 @@ export class P0HttpWorkspaceObjects {
     })
     if (response.status === 409) throw new AppendPositionConflict()
     if (response.status === 404) return undefined
-    if (!response.ok) throw new Error(`local synthetic object endpoint returned ${response.status}`)
+    if (!response.ok) throw new Error(`loopback workspace object endpoint returned ${response.status}`)
     return response.json()
   }
 
@@ -40,7 +40,8 @@ function validObjectKey(key) {
     && !key.includes('\0') && !key.split('/').some(part => part === '.' || part === '..')
 }
 
-export function startP0WorkspaceObjectsServer() {
+export function startP0WorkspaceObjectsServer({ workspace, backend, isAppendConflict } = {}) {
+  if (backend && !workspace) throw new Error('An OSS bridge requires an isolated workspace prefix')
   const token = `${crypto.randomUUID()}${crypto.randomUUID()}`
   const objects = new Map()
   let serial = Promise.resolve()
@@ -63,19 +64,29 @@ export function startP0WorkspaceObjectsServer() {
         chunks.push(chunk)
       }
       const input = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-      if (!validObjectKey(input.key)) throw new Error('invalid synthetic object key')
+      if (!validObjectKey(input.key) || (workspace && !input.key.startsWith(`${workspace}/`))) {
+        throw new Error('invalid test workspace object key')
+      }
       const output = await transaction(async () => {
         if (request.url === '/read') {
-          const body = objects.get(input.key)
+          const body = backend ? await backend.read(input.key, input.maxBytes) : objects.get(input.key)
           if (body && body.byteLength > input.maxBytes) throw new Error('synthetic object exceeds read bound')
-          return { status: 200, value: { body: body === undefined ? null : body.toString('base64') } }
+          return { status: 200, value: { body: body === undefined ? null : Buffer.from(body).toString('base64') } }
         }
         if (request.url === '/create') {
+          if (backend) {
+            await backend.create(input.key, Buffer.from(input.body, 'base64'))
+            return { status: 200, value: null }
+          }
           if (objects.has(input.key)) return { status: 409, value: null }
           objects.set(input.key, Buffer.from(input.body, 'base64'))
           return { status: 200, value: null }
         }
         if (request.url === '/append') {
+          if (backend) {
+            await backend.append(input.key, input.position, Buffer.from(input.body, 'base64'))
+            return { status: 200, value: null }
+          }
           const existing = objects.get(input.key) ?? Buffer.alloc(0)
           if (input.position !== existing.byteLength) return { status: 409, value: null }
           objects.set(input.key, Buffer.concat([existing, Buffer.from(input.body, 'base64')]))
@@ -86,7 +97,8 @@ export function startP0WorkspaceObjectsServer() {
       response.writeHead(output.status, { 'content-type': 'application/json' })
       response.end(JSON.stringify(output.value))
     } catch (error) {
-      response.writeHead(400, { 'content-type': 'text/plain' }).end(String(error?.message ?? error))
+      const conflict = isAppendConflict?.(error)
+      response.writeHead(conflict ? 409 : 400).end()
     }
   })
   return new Promise((resolve, reject) => {

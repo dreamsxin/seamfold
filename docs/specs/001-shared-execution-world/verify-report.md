@@ -3,11 +3,11 @@
 - **状态：候选验证进行中，待完整 P0 验收。**
 - **阶段：** `/sdd-verify` 尚未完成
 - **范围：** [P0 PRD](prd.md) 的 `REQ-001` 至 `REQ-006`
-- **报告日期：** 2026-12-11
+- **报告日期：** 2026-12-12
 
 ## 结论
 
-当前不能声称 P0 已完成。候选 A 和候选 B 的原生 DSH 前台工具目前都已有 loopback/OpenSSH 或本地 kube context 下的真实 gVisor 命令 Pod 证据；覆盖文件与 Bash 互见、工作区写入版本守卫、只读模式、子目录 cwd 与失效绑定拒绝。两条候选本轮均使用临时 HTTP 合成对象服务，不是 Alibaba OSS。跨节点生产部署、运行凭据与真实非生产 OSS 六项验收仍未完成。因此 ADR-P0-001 和 ADR-P0-002 继续保持“提案，待证据验证与人工批准”，不得进入生产设计或合并。
+当前不能声称 P0 已完成。候选 A 和候选 B 的原生 DSH 前台工具目前都已有 loopback/OpenSSH 或本地 kube context 下的真实 gVisor 命令 Pod 证据；覆盖文件与 Bash 互见、工作区写入版本守卫、只读模式、子目录 cwd 与失效绑定拒绝。候选 A 使用内存传输，候选 B 使用临时 HTTP 对象服务。跨节点生产部署、运行凭据与真实非生产 OSS 六项验收仍未完成。因此 ADR-P0-001 和 ADR-P0-002 继续保持“提案，待证据验证与人工批准”，不得进入生产设计或合并。
 
 ## 验收矩阵
 
@@ -17,7 +17,7 @@
 | `REQ-002` | `edit` 后原生 `bash` 立即读到 B | 候选 A 的真实 gVisor 与候选 B 的 loopback OpenSSH/gVisor 均在 `edit` 后读取更新内容。对象后端为合成服务。 | A/B 合成对象对照通过；真实 OSS 待验收 |
 | `REQ-003` | `bash` 创建后原生 `read` 读到内容 | 候选 A、B 的真实 gVisor 命令 Pod 创建文件并由原生 `read` 读回；后端均为本地合成对象传输。 | A/B 合成对象对照通过；真实 OSS 待验收 |
 | `REQ-004` | 旧观察的 `edit` 返回 `FS_STALE_VERSION` 且保留 Bash 写入 | 候选 A、B 的真实 gVisor 命令更新被发布；持旧观察的原生 `edit` 返回 `FS_STALE_VERSION`，新内容保留。使用合成对象后端。 | A/B 合成对象对照通过；真实 OSS 待验收 |
-| `REQ-005` | 无法映射路径在 shell 启动前返回可区分错误 | 候选 A、B 均撤销实际工作区绑定并由原生 Bash 收到 `FS_PERMISSION_DENIED`；shell `spawn` 与 gVisor Pod 数未增加。 | A/B 通过；真实 OSS 待验收 |
+| `REQ-005` | 无法映射路径在 shell 启动前返回可区分错误 | 候选 A、B 均撤销实际工作区绑定并由原生 Bash 收到 `FS_PERMISSION_DENIED`；测试断言 shell `spawn` 未被调用。A 的 Pod 分配计数和 B 的 helper 执行记录均未增加。 | A/B 通过；真实 OSS 待验收 |
 | `REQ-006` | 原生 schema 兼容、实际 Provider 路由同一工作区、无租户字段 | A、B 使用锁定原生 DSH schema。B 实际路径为本机 OpenSSH/helper→provider pair→gVisor Pod；模型 schema 无租户参数。两条候选的存储均为合成对象。 | A/B 本地装配对照通过；真实 OSS 和生产部署待验收 |
 
 ## 已执行检查
@@ -25,8 +25,8 @@
 - Seamfold：`python scripts/check_docs.py` 通过。
 - Seamfold：`git diff --check` — 通过。
 - OSS live preflight：已实现并用离线测试覆盖只接受 `GetBucketVersioning` 未返回状态的 bucket；`Enabled`、`Suspended`、缺失响应和未知状态均在创建对象前拒绝。此预检不是 OSS 在线证据。
-- 2026-12-11 本地运行环境未提供 OSS endpoint、bucket、region、prefix、临时访问密钥和 STS token 配置；未发起阿里云 OSS 请求或创建远端对象。
-- `providers/oss-fs`：版本化对象存储 seam 的创建、条件替换、旧版本拒绝、更新保留和路径越界冒烟检查 — 通过；上层 DSH 绑定已通过本地测试，真实 OSS 仍待验证。
+- 2026-12-12 候选 A/B 原生 gVisor 测试均通过。同轮补测 B 的完整工具 schema 和失效绑定拒绝。两套原生测试在显式开启 OSS 且缺少 STS token 时均退出。非生产桶用途、专用前缀、受限 STS 凭证和清理负责人仍待确认。尚未向阿里云 OSS 发起请求或创建对象。
+- `providers/oss-fs`：19 项本地存储、版本控制预检与执行主管契约通过。SDK 替身验证了区域端点组装和错误脱敏。回环桥通过二进制读取、前缀越界拒绝与追加冲突映射检查。
 - DSH 基线提交：`da0d9842537f4ce472691d53ad9467eaa5a0b0a8` — 本地 checkout 匹配。
 - DSH `fs-observation-policy` 单文件测试：`24/24` 通过（Node `v24.22.3`）。
 - DSH Windows 目标套件：SSH 文件 Provider 的路径/字节写测试出现 6 个平台相关失败；Bash 环境套件因 `@deepseek-ai/dsh-environment` 构建入口不可解析未运行。不能将此结果作为 P0 验收通过。
@@ -169,13 +169,13 @@ source="$SEAMFOLD_REPO/docs/specs/001-shared-execution-world/fixtures"
 mkdir -p "$fixture/src" "$fixture/tests"
 cp "$SEAMFOLD_REPO"/providers/oss-fs/src/*.ts "$fixture/src/"
 cp "$SEAMFOLD_REPO"/providers/oss-fs/tests/memory-objects.ts "$fixture/tests/"
-cp "$source"/{p0-gvisor-driver.mjs,p0-native-gvisor.integration.spec.ts,seamfold-p0-tool-schemas.json} "$fixture/tests/"
+cp "$source"/{p0-gvisor-driver.mjs,p0-native-gvisor.integration.spec.ts,p0-native-live-oss.mjs,seamfold-p0-tool-schemas.json} "$fixture/tests/"
 SEAMFOLD_P0_OBSERVER_WIN='D:/seamfold-p0-driver-20261211/observer' \
 SEAMFOLD_P0_BASH_IMAGE_ID='sha256:87b525b5dc81d946c9c098e6ebab87aa7a1680906a584c5a84e3d591ec37273f' \
   pnpm exec vitest run --maxWorkers=1 "$fixture/tests/p0-native-gvisor.integration.spec.ts"
 ```
 
-已执行的验收范围限于候选 A 的本地合成部署。完整验收需要真实非生产 OSS、候选 B 的 SSH helper、部署边界和批准后的生产装配。
+候选 A 的此项结果来自本地合成存储与真实 gVisor 组合。候选 B 的 SSH helper 对照见下节。完整验收需要两套候选的真实非生产 OSS 证据、部署边界和获批的生产装配。
 
 ## 候选 B DSH SSH helper 注入验证
 
@@ -208,8 +208,8 @@ pnpm exec vitest run --maxWorkers=2 \
 
 - 已使用用户态解包的临时 `openssh-server`，未执行系统级安装或启用服务。`sshd` 仅绑定 loopback 动态端口，使用独立 host/client Ed25519 key 和密钥校验 host key。用独立 mount namespace 临时挂载 OpenSSH session 二进制和 privilege-separation 所需账号/运行目录，不改系统 `/etc/passwd`、`/etc/group` 或 `/run/sshd`。
 - `SshConnection` 经真实 OpenSSH 启动锁定 DSH 的 node-script helper。helper 装配候选配对 Provider 与主管，然后通过既有 RPC 和已认证 Unix socket stream 将原生 DSH subprocess 请求路由到真实 gVisor Pod。
-- 同一 DSH 会话验证 `write → Bash read`、`Bash update → stale edit`、成功 `edit → Bash read`、`Bash create → read`。旧观察的 `edit` 返回 `FS_STALE_VERSION`，已确认内容未丢失。命令退出和投影发布均由主管处理。
-- 临时对象服务仅在 WSL loopback 提供随机 bearer-token HTTP API，支持本轮日志所需的条件追加；命令 Pod 使用默认拒绝 NetworkPolicy，不持有 token 或云凭据。对象存储不是 Alibaba OSS。本轮通过 OpenSSH、helper、原生 DSH、真实 gVisor 执行和临时提交服务端到端对照。另在同一原生 DSH helper 会话切换 `workspace-write → read-only`：远程 Bash 可读已发布文件，覆盖被实际只读 volume mount 拒绝，主管发布原位副作用后存储版本与切换前相同。helper trace 确认每次 sandbox RPC 收到的 mode/世代。此结果仍不能替代 `TASK-004`/`TASK-010` 的非生产 OSS 正式验收。
+- 同一 DSH 会话验证 `write → Bash read`、`Bash update → stale edit`、成功 `edit → Bash read`、`Bash create → read`。旧观察的 `edit` 返回 `FS_STALE_VERSION`，已确认内容未丢失。命令退出和投影发布均由主管处理。完整工具 schema 与锁定快照一致。撤销绑定后，原生 Bash 返回 `FS_PERMISSION_DENIED`，`spawn` 调用和 helper 执行记录均未增加，标记文件未生成。
+- 临时对象服务仅在 WSL loopback 提供随机 bearer-token HTTP API，支持本轮日志所需的条件追加；命令 Pod 使用默认拒绝 NetworkPolicy，不持有 token 或云凭据。对象存储不是 Alibaba OSS。本轮通过 OpenSSH、helper、原生 DSH、真实 gVisor 执行和临时提交服务端到端对照。另在同一原生 DSH helper 会话切换 `workspace-write → read-only`：覆盖被实际只读 volume mount 拒绝，存储版本与切换前相同。helper trace 确认每次 sandbox RPC 收到的 mode/世代。此结果仍不能替代 `TASK-004`/`TASK-010` 的非生产 OSS 正式验收。
 
 ### loopback OpenSSH / gVisor 复现
 
@@ -231,19 +231,32 @@ export SEAMFOLD_P0_OBSERVER_WIN='D:/seamfold-p0-driver-20261211/observer'
 export SEAMFOLD_P0_BASH_IMAGE_ID='sha256:87b525b5dc81d946c9c098e6ebab87aa7a1680906a584c5a84e3d591ec37273f'
 export SEAMFOLD_REPO='/mnt/d/work/seamfold'
 # Run from the isolated, patched DSH checkout root.
-mkdir -p packages/ssh/ssh/tests/seamfold-p0 providers/oss-fs/src providers/oss-fs/tests
-cp "$SEAMFOLD_REPO"/providers/oss-fs/src/*.ts providers/oss-fs/src/
-cp "$SEAMFOLD_REPO"/providers/oss-fs/tests/memory-objects.ts providers/oss-fs/tests/
-cp "$SEAMFOLD_REPO"/docs/specs/001-shared-execution-world/fixtures/p0-sshd-native.integration.spec.ts packages/ssh/ssh/tests/seamfold-p0/
-cp "$SEAMFOLD_REPO"/docs/specs/001-shared-execution-world/fixtures/{p0-ssh-live-helper.ts,p0-ssh-workspace-objects.mjs,p0-gvisor-driver.mjs} packages/ssh/ssh/tests/seamfold-p0/
-cp "$SEAMFOLD_REPO"/docs/specs/001-shared-execution-world/fixtures/p0-dsh-ssh-helper-services.patch packages/ssh/ssh/tests/seamfold-p0/
-patch -p1 < "$SEAMFOLD_REPO/docs/specs/001-shared-execution-world/fixtures/p0-dsh-ssh-helper-services.patch"
-sed -i 's#../../../../providers/oss-fs#../../../../../providers/oss-fs#g' packages/ssh/ssh/tests/seamfold-p0/p0-sshd-native.integration.spec.ts
+fixture=packages/ssh/ssh/tests/seamfold-p0
+source="$SEAMFOLD_REPO/docs/specs/001-shared-execution-world/fixtures"
+mkdir -p "$fixture/oss-fs/src"
+cp "$SEAMFOLD_REPO"/providers/oss-fs/src/*.ts "$fixture/oss-fs/src/"
+cp "$source"/{p0-sshd-native.integration.spec.ts,p0-ssh-live-helper.ts,p0-ssh-workspace-objects.mjs,p0-gvisor-driver.mjs,p0-native-live-oss.mjs,seamfold-p0-tool-schemas.json} "$fixture/"
+# Apply once to a fresh isolated checkout.
+patch -p1 < "$source/p0-dsh-ssh-helper-services.patch"
 pnpm exec tsc -b packages/ssh/ssh/tsconfig.json --pretty false
 pnpm exec vitest run --maxWorkers=1 packages/ssh/ssh/tests/seamfold-p0/p0-sshd-native.integration.spec.ts
 ```
 
 测试会创建独立 SSH key/config，只绑定动态 loopback 端口，身份文件和 OpenSSH privilege-separation 挂载均临时化；不接入外部 SSH host alias、agent 或生产密钥。测试临时修改本机 `~/.ssh/config` 与 `known_hosts`：保留原内容及权限，注入只指向临时 loopback host 的独立 key/host key，测试退出后恢复原文件。若 runner 退出不确定，核对测试输出中的清理状态、OpenSSH 进程和 Docker Desktop Kubernetes namespace 后再继续。
+
+## 原生端到端 OSS 验收入口
+
+沿用已批准候选及合成联调的锁定 DSH、gVisor 和 OpenSSH 夹具。获批的非生产 OSS 需先完成 [存储 API 实验](../../../providers/oss-fs/README.md#verification)。原生夹具仅在 `SEAMFOLD_P0_LIVE_OSS=1` 时连接真实 OSS，且在分配执行环境前校验配置及桶的版本控制状态。A 直接使用锁定的 `ali-oss` 适配器。B 的测试 runner 持有 SDK 和云凭证，SSH helper 仅持有独立回环对象桥的临时 token，桥只接受本次 B 工作区前缀下的对象请求。命令 Pod 无云凭证。两个候选分别输出独占运行前缀，供独立获批的清理身份处理。
+
+按上面的 A/B 复现步骤准备夹具。按 [Provider README](../../../providers/oss-fs/README.md#verification) 将锁定 SDK 安装到 Seamfold checkout，将非生产配置注入 **运行 Vitest 的 WSL 进程环境**。从锁定 DSH 隔离副本根目录运行：
+
+```bash
+SEAMFOLD_P0_LIVE_OSS=1 pnpm exec vitest run --maxWorkers=1 \
+  packages/fs/tool-fs/tests/seamfold-oss-fs/tests/p0-native-gvisor.integration.spec.ts \
+  packages/ssh/ssh/tests/seamfold-p0/p0-sshd-native.integration.spec.ts
+```
+
+此前本机的 OSS 配置不足，真实数据面未运行。提交六项验收结果时须附上同一会话的证据、实际存储后端、运行前缀和清理回执。候选本机试验不能代替生产部署和身份边界核验。
 
 ## Linux 基线复现
 
@@ -280,7 +293,7 @@ pnpm exec vitest run packages/shell/tool-bash/tests/seamfold-p0-local-probe.spec
 ## 阻塞与解锁条件
 
 1. 候选计划、设计及任务已由受用户授权的项目经理批准。按计划实现候选、运行本地契约测试。
-2. 在候选 A 的本地证据基础上完成 `TASK-003` 的候选 B 原生调用与部署隔离验证。真实 OSS 验证仍需要专用非生产桶、独占前缀、受限凭证引用与清理范围。
+2. `TASK-003` 已覆盖候选 A/B 本地原生调用和预检。继续核验目标部署的隔离与身份边界。真实 OSS 验证需要专用非生产桶、独占前缀、受限凭证引用和清理范围。
 3. 装配两个保留 OSS `ctx.fs` 的候选，用同一 DSH 基线验证六项 AC、每次调用策略、旧写者与进程清理、故障语义和实际选路。
 4. 基于候选证据审议两份 ADR。生产设计和任务获批后，实现生产组合并重新完成 P0 原生验收。
 

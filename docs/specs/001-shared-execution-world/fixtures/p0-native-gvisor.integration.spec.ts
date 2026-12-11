@@ -20,12 +20,12 @@ import { createProjectedDshProviders } from '../src/dsh-projected-execution.ts'
 import { OssWorkspaceStore } from '../src/oss-workspace-store.ts'
 import { WorkspaceExecutionSupervisor } from '../src/workspace-execution-supervisor.ts'
 import { withDockerDesktopProbe } from './p0-gvisor-driver.mjs'
+import { liveOssRequested, openNativeLiveOss } from './p0-native-live-oss.mjs'
 import { MemoryObjects } from './memory-objects.ts'
 
 const observer = process.env.SEAMFOLD_P0_OBSERVER_WIN
 const imageId = process.env.SEAMFOLD_P0_BASH_IMAGE_ID ?? 'sha256:87b525b5dc81d946c9c098e6ebab87aa7a1680906a584c5a84e3d591ec37273f'
 const root = '/workspace'
-const workspace = 'fixture/p0-native'
 const sessionId = brandString<SessionId>('p0-native-gvisor')
 const commands = {
   read: '[[ -n "$BASH_VERSION" ]] && cat sample.txt; printf "%s\\n" "$(printf diagnostic)" >&2',
@@ -36,12 +36,15 @@ const commands = {
   denied: "printf 'must not run\\n' > denied.txt",
 }
 
-it.skipIf(!observer)('runs native DSH Bash and workspace tools through one real gVisor execution path', async () => {
+it.skipIf(!observer && !liveOssRequested)('runs native DSH Bash and workspace tools through one real gVisor execution path', async () => {
+  if (!observer) throw new Error('SEAMFOLD_P0_OBSERVER_WIN is required')
+  const live = liveOssRequested ? await openNativeLiveOss('a') : undefined
+  const workspace = live?.workspace ?? 'fixture/p0-native'
   await withDockerDesktopProbe(observer, {
     image: 'seamfold-p0-bash-probe:20261211',
     imageId,
   }, async ({ create }) => {
-    const store = new OssWorkspaceStore(new MemoryObjects(), workspace)
+    const store = new OssWorkspaceStore(live?.client() ?? new MemoryObjects(), workspace)
     const generation = await store.advanceGeneration(0)
     const supervisor = new WorkspaceExecutionSupervisor(store, 30_000)
     const home = await mkdtemp(posix.join(tmpdir(), 'p0-native-gvisor-'))

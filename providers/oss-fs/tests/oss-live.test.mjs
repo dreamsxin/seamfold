@@ -1,48 +1,12 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import OSS from 'ali-oss'
-import { AliOssWorkspaceObjects, AppendPositionConflict, ObjectStoreConflictError, OssWorkspaceStore, WorkspaceCommitUnknown } from '../src/index.ts'
-import { assertAppendJournalBucketVersioning } from '../src/append-journal-preflight.mjs'
+import { AppendPositionConflict, ObjectStoreConflictError, OssWorkspaceStore, WorkspaceCommitUnknown } from '../src/index.ts'
+import { openLiveOssFixture } from './live-oss-fixture.mjs'
 
-function required(name) {
-  const value = process.env[name]
-  if (!value) throw new Error(`Missing ${name}`)
-  return value
-}
-
-const endpoint = new URL(required('SEAMFOLD_P0_OSS_ENDPOINT'))
-assert.equal(endpoint.protocol, 'https:', 'Use an HTTPS OSS test endpoint')
-assert.equal(endpoint.username + endpoint.password + endpoint.search + endpoint.hash, '')
-const base = required('SEAMFOLD_P0_OSS_PREFIX')
-assert.match(base, /^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/)
-const workspace = `${base}/p0-${randomUUID()}`
+const { workspace, client } = await openLiveOssFixture('storage')
 const key = `${workspace}/sample.txt`
-const bucket = required('SEAMFOLD_P0_OSS_BUCKET')
-const ossClient = () => new OSS({
-  endpoint: endpoint.href,
-  bucket,
-  region: required('SEAMFOLD_P0_OSS_REGION'),
-  accessKeyId: required('SEAMFOLD_P0_OSS_ACCESS_KEY_ID'),
-  accessKeySecret: required('SEAMFOLD_P0_OSS_ACCESS_KEY_SECRET'),
-  stsToken: required('SEAMFOLD_P0_OSS_STS_TOKEN'),
-  retryMax: 0,
-  timeout: 10_000,
-  authorizationV4: true,
-})
-const client = () => new AliOssWorkspaceObjects(ossClient())
-
-// P0 relies on AppendObject's unversioned position-guard behavior. Check the
-// operator-selected bucket before creating even a synthetic test object; do
-// not try to change bucket configuration from this test credential.
-const versioning = await ossClient().getBucketVersioning(bucket)
-assertAppendJournalBucketVersioning(versioning)
-console.log('P0 OSS preflight: bucket versioning is not enabled; the live tests use an isolated prefix')
 const bytes = text => new TextEncoder().encode(text)
-
-// Only creates synthetic records under a new prefix. Cleanup uses the separate
-// identity and approval described in the experiment design.
-console.log(`P0 test workspace prefix: ${workspace}`)
 
 test('OSS serializes independent appends at the same position', async () => {
   const first = client()

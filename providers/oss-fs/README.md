@@ -14,10 +14,14 @@ This includes offline tests for the fail-closed bucket-versioning preflight; it 
 
 The local contract tests use a memory transport and a fake OSS SDK client. For the [live experiment](../../docs/specs/001-shared-execution-world/tasks.md), install the locked SDK with `npm --prefix providers/oss-fs ci --legacy-peer-deps` and run `npm --prefix providers/oss-fs run test:oss` with the following inputs from an authorized test deployment:
 
-- `SEAMFOLD_P0_OSS_ENDPOINT`, `SEAMFOLD_P0_OSS_REGION`, `SEAMFOLD_P0_OSS_BUCKET`, and `SEAMFOLD_P0_OSS_PREFIX` identify the dedicated, unversioned test bucket and reserved prefix.
+- `SEAMFOLD_P0_OSS_ENDPOINT`, `SEAMFOLD_P0_OSS_REGION`, `SEAMFOLD_P0_OSS_BUCKET`, and `SEAMFOLD_P0_OSS_PREFIX` identify the dedicated, unversioned test bucket and reserved prefix. For Hangzhou, set the endpoint to `https://oss-cn-hangzhou.aliyuncs.com` and the region to `oss-cn-hangzhou`. The SDK prepends the separately configured bucket name.
 - `SEAMFOLD_P0_OSS_ACCESS_KEY_ID`, `SEAMFOLD_P0_OSS_ACCESS_KEY_SECRET`, and `SEAMFOLD_P0_OSS_STS_TOKEN` must come from the approved local secret provider. Do not place them in files, command arguments, or logs. Use an identity with only the required test-bucket object operations and `GetBucketVersioning`; do not grant delete, policy, or bucket-configuration mutation access to the test identity.
 
 Before writing test objects, `test:oss` calls OSS `GetBucketVersioning` and refuses both `Enabled` and `Suspended`; a missing versioning status is required for the P0 AppendObject journal contract. The test does not attempt to change the bucket configuration. Use a dedicated, unversioned test bucket and a reserved prefix with an approved cleanup owner. The live probe creates synthetic objects under a unique run prefix and prints it for separately approved cleanup; the run identity cannot delete objects. The live OSS probe exercises OSS object APIs only and is narrower evidence than the native DSH/gVisor acceptance matrix.
+
+## Native acceptance with Alibaba OSS
+
+After the storage API probe passes, the existing native DSH/gVisor suites can use the same approved OSS configuration. Follow the [native OSS run instructions](../../docs/specs/001-shared-execution-world/verify-report.md#原生端到端-oss-验收入口). Candidate B keeps the OSS SDK and credentials in the test runner. The helper uses the scoped loopback object bridge.
 
 ## DSH contract tests
 
