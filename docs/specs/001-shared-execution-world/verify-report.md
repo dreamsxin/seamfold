@@ -90,7 +90,7 @@ kubectl --context docker-desktop -n seamfold-p0-write-probe-20261211 \
 
 ## OSS 候选存储实现进度
 
-已实现 `OssWorkspaceStore` 和 `AliOssWorkspaceObjects`。本地 `npm --prefix providers/oss-fs test` 覆盖重建、同字节重写、条件写入竞争、旧世代拒绝、应答核对、待核对状态和损坏检测，并覆盖投影读取的大小限制和旧修订拒绝，共 11 项存储契约通过，另有 7 项主管契约通过。测试端使用内存传输和受控 SDK 替身。真实 OSS 的 `test:oss` 包含未决预留阻断、独立客户端取消、旧世代发布拒绝和两个客户端争用执行占用。脚本语法检查通过，运行所需的非生产 OSS 配置尚未确认。未决预留已进入 OSS 提交记录。本地用例证明服务重建后仍拒绝写入与接替，受信任的取消操作完成后才能继续。实际 OSS 主服务与执行主管装配待验证。
+已实现 `OssWorkspaceStore` 和 `AliOssWorkspaceObjects`。本地 `npm --prefix providers/oss-fs test` 覆盖重建、同字节重写、条件写入竞争、旧世代拒绝、应答核对、待核对状态和损坏检测，并覆盖投影读取的大小限制和旧修订拒绝，共 11 项存储契约通过，另有 7 项主管契约通过。测试端使用内存传输和受控 SDK 替身。真实 OSS 的 `test:oss` 包含不可覆盖的条件创建、两个写者竞争同一逻辑版本、按位置竞争追加、同字节重写与应答丢失核对、未决预留和持久执行占用。六项探针通过 SDK 替身复跑。替身返回与 SDK 一致的 `Buffer`，避免把字节类型差异误报为内容不一致。真实 OSS 运行配置仍待确认。未决预留已进入 OSS 提交记录。本地用例证明服务重建后仍拒绝写入与接替，受信任的取消操作完成后才能继续。实际 OSS 主服务与执行主管装配待验证。
 
 存储回归用例先在一个已确认修订开始读取投影，再由独立写者重写相同字节。投影仍包含原修订的文件与版本，启动前复核拒绝该凭据。用例确认未修改路径的版本保持不变，并拒绝其他工作区凭据、旧世代及未决预留。超出 32 MiB 的投影在下载任何内容对象前被拒绝。以上证据覆盖候选存储契约。将投影装配到实际 Pod 并提交命令效果仍待验证。
 
@@ -169,7 +169,7 @@ source="$SEAMFOLD_REPO/docs/specs/001-shared-execution-world/fixtures"
 mkdir -p "$fixture/src" "$fixture/tests"
 cp "$SEAMFOLD_REPO"/providers/oss-fs/src/*.ts "$fixture/src/"
 cp "$SEAMFOLD_REPO"/providers/oss-fs/tests/memory-objects.ts "$fixture/tests/"
-cp "$source"/{p0-gvisor-driver.mjs,p0-native-gvisor.integration.spec.ts,p0-native-live-oss.mjs,seamfold-p0-tool-schemas.json} "$fixture/tests/"
+cp "$source"/{p0-gvisor-driver.mjs,p0-native-gvisor.integration.spec.ts,p0-native-live-oss.mjs,p0-native-evidence.mjs,seamfold-p0-tool-schemas.json} "$fixture/tests/"
 SEAMFOLD_P0_OBSERVER_WIN='D:/seamfold-p0-driver-20261211/observer' \
 SEAMFOLD_P0_BASH_IMAGE_ID='sha256:87b525b5dc81d946c9c098e6ebab87aa7a1680906a584c5a84e3d591ec37273f' \
   pnpm exec vitest run --maxWorkers=1 "$fixture/tests/p0-native-gvisor.integration.spec.ts"
@@ -235,7 +235,7 @@ fixture=packages/ssh/ssh/tests/seamfold-p0
 source="$SEAMFOLD_REPO/docs/specs/001-shared-execution-world/fixtures"
 mkdir -p "$fixture/oss-fs/src"
 cp "$SEAMFOLD_REPO"/providers/oss-fs/src/*.ts "$fixture/oss-fs/src/"
-cp "$source"/{p0-sshd-native.integration.spec.ts,p0-ssh-live-helper.ts,p0-ssh-workspace-objects.mjs,p0-gvisor-driver.mjs,p0-native-live-oss.mjs,seamfold-p0-tool-schemas.json} "$fixture/"
+cp "$source"/{p0-sshd-native.integration.spec.ts,p0-ssh-live-helper.ts,p0-ssh-workspace-objects.mjs,p0-gvisor-driver.mjs,p0-native-live-oss.mjs,p0-native-evidence.mjs,seamfold-p0-tool-schemas.json} "$fixture/"
 # Apply once to a fresh isolated checkout.
 patch -p1 < "$source/p0-dsh-ssh-helper-services.patch"
 pnpm exec tsc -b packages/ssh/ssh/tsconfig.json --pretty false
@@ -243,6 +243,20 @@ pnpm exec vitest run --maxWorkers=1 packages/ssh/ssh/tests/seamfold-p0/p0-sshd-n
 ```
 
 测试会创建独立 SSH key/config，只绑定动态 loopback 端口，身份文件和 OpenSSH privilege-separation 挂载均临时化；不接入外部 SSH host alias、agent 或生产密钥。测试临时修改本机 `~/.ssh/config` 与 `known_hosts`：保留原内容及权限，注入只指向临时 loopback host 的独立 key/host key，测试退出后恢复原文件。若 runner 退出不确定，核对测试输出中的清理状态、OpenSSH 进程和 Docker Desktop Kubernetes namespace 后再继续。
+
+## 2026-12-12 原生探针增补证据
+
+在 Docker Desktop 的 `RuntimeClass/gvisor` 分别复跑两套原生夹具，沿用锁定的 DSH 和合成对象存储。候选 A 记录 16 次工具调用、8 次执行，候选 B 记录 13 次工具调用、6 次执行。两套记录各含 5 个文件版本检查点，完整工具 schema 摘要一致，为 `21d62f2000b8721bd247e6c433d929ac70d38a6d0ccb69e9cb0c546ae145ef83`。
+
+候选 B 的 stale edit 保留待替换文本，并由原生 `read` 建立旧观察。两套夹具均记录 `FS_STALE_VERSION`，确认 Bash 发布的新版本保留。失效绑定对照各有一次正常运行和零次拒绝后启动，拒绝返回 `FS_PERMISSION_DENIED` 并保留已提交的工作目录。此前失败及超时运行的遗留命名空间和节点观察器均已核对清理。
+
+## 工作目录恢复的调用策略
+
+锁定的 DSH Bash 工具先取得本次调用的 sandbox policy，再调用 `workingDirectory.ensure`。在撤销绑定的探针中，`processPath` 返回 `FS_PERMISSION_DENIED`，会话保留原先的子目录。恢复绑定后直接再次调用 `bash`，目录恢复逻辑可选回根目录，但该次调用携带的策略仍以消失的子目录为根。在候选 B 的原生回环集成里，配对 Provider 以 `SANDBOX_UNAVAILABLE` 拒绝这种不一致。生产装配评审须明确这一恢复行为；沿用 [ADR-P0-002 的失败关闭约束](../../adr/ADR-P0-002-sandbox-execution-boundary.md)。
+
+正向对照从正常工作目录执行同一标记命令，凭实际分配或 helper 执行记录与可读的标记文件证明探针有效。随后移除标记、切换到即将失效的子目录，再独立触发拒绝用例。
+
+本机 Kubernetes 连续分配和清理执行 Pod 曾使候选 A 达到 150 秒的整套上限，也曾触及 35 秒的单次 Bash 上限。两套夹具的 Vitest 整套上限设为 10 分钟，候选 A 的本地 Bash 上限与 B 统一为 90 秒，沿用原有清理时限。夹具超时后须核对该次运行的命名空间、节点观察器和 SSH 临时资源。
 
 ## 原生端到端 OSS 验收入口
 
@@ -256,7 +270,9 @@ SEAMFOLD_P0_LIVE_OSS=1 pnpm exec vitest run --maxWorkers=1 \
   packages/ssh/ssh/tests/seamfold-p0/p0-sshd-native.integration.spec.ts
 ```
 
-此前本机的 OSS 配置不足，真实数据面未运行。提交六项验收结果时须附上同一会话的证据、实际存储后端、运行前缀和清理回执。候选本机试验不能代替生产部署和身份边界核验。
+保留两条 `P0 native evidence:` JSON 记录及 Vitest 退出状态。记录包含候选、实际存储后端、工作区前缀、会话、镜像和 schema 摘要、工具调用 ID、UTC 时间、错误码、进程退出码、文件版本与摘要，以及路径恢复对照。记录只包含固定探针的证据字段。验收归档还须关联本轮 DSH 构建及 profile、实际 Provider 选路和独立的清理回执。
+
+此前本机的 OSS 配置不足，真实数据面未运行。候选本机试验不能代替生产部署和身份边界核验。
 
 ## Linux 基线复现
 

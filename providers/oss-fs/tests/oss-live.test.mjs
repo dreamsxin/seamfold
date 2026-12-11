@@ -8,6 +8,20 @@ const { workspace, client } = await openLiveOssFixture('storage')
 const key = `${workspace}/sample.txt`
 const bytes = text => new TextEncoder().encode(text)
 
+function assertVersionedObject(actual, expected) {
+  assert.ok(actual)
+  assert.deepEqual({ ...actual, body: Buffer.from(actual.body) }, { ...expected, body: Buffer.from(expected.body) })
+}
+
+test('OSS rejects a second writer creating an existing immutable object', async () => {
+  const first = client()
+  const second = client()
+  const objectKey = `${workspace}/conditional-create`
+  await first.create(objectKey, bytes('original'))
+  await assert.rejects(second.create(objectKey, bytes('replacement')), { code: 'FileAlreadyExists' })
+  assert.equal(new TextDecoder().decode(await second.read(objectKey, 64)), 'original')
+})
+
 test('OSS serializes independent appends at the same position', async () => {
   const first = client()
   const second = client()
@@ -52,6 +66,29 @@ test('a fresh OSS reader sees a reconciled commit and a new version after rewrit
   assert.equal((await reopened.get(empty.key))?.body.byteLength, 0)
 })
 
+test('independent writers cannot both replace the same observed logical version', async () => {
+  const scopedWorkspace = `${workspace}/conditional-write`
+  const scopedKey = `${scopedWorkspace}/sample.txt`
+  const first = new OssWorkspaceStore(client(), scopedWorkspace)
+  const second = new OssWorkspaceStore(client(), scopedWorkspace)
+  const initial = await first.put(scopedKey, bytes('initial'), { expectedVersion: null })
+  assert.equal((await second.get(scopedKey))?.version, initial.version)
+
+  const guard = { expectedVersion: initial.version }
+  const results = await Promise.allSettled([
+    first.put(scopedKey, bytes('writer-a'), guard),
+    second.put(scopedKey, bytes('writer-b'), guard),
+  ])
+  const [winner] = results.filter(result => result.status === 'fulfilled')
+  const failures = results.filter(result => result.status === 'rejected')
+  assert.equal(failures.length, 1)
+  assert.ok(failures[0].reason instanceof ObjectStoreConflictError)
+  assert.ok(winner)
+  assert.notEqual(winner.value.version, initial.version)
+  const reopened = new OssWorkspaceStore(client(), scopedWorkspace)
+  assertVersionedObject(await reopened.get(scopedKey), winner.value)
+})
+
 test('an unresolved real OSS reservation blocks projection and fencing until reconciled', async () => {
   const scopedWorkspace = `${workspace}/reservation`
   const scopedKey = `${scopedWorkspace}/sample.txt`
@@ -81,7 +118,7 @@ test('an unresolved real OSS reservation blocks projection and fencing until rec
   assert.equal(appends, 2)
   assert.ok(reservation)
   const successor = new OssWorkspaceStore(second, scopedWorkspace)
-  assert.deepEqual(await successor.get(scopedKey), original)
+  assertVersionedObject(await successor.get(scopedKey), original)
   await assert.rejects(successor.readProjection(1), WorkspaceCommitUnknown)
   await assert.rejects(successor.assertProjectionCurrent(ready.revision), WorkspaceCommitUnknown)
   await assert.rejects(successor.advanceGeneration(1), WorkspaceCommitUnknown)
@@ -93,7 +130,9 @@ test('an unresolved real OSS reservation blocks projection and fencing until rec
   await assert.rejects(initial.publishProjection(1, [{
     path: 'sample.txt', expected: original.version, body: bytes('stale writer'),
   }]), ObjectStoreConflictError)
-  assert.deepEqual((await successor.readProjection(2)).files, [original])
+  const { files } = await successor.readProjection(2)
+  assert.equal(files.length, 1)
+  assertVersionedObject(files[0], original)
 })
 
 test('independent OSS clients serialize and recover a workspace execution claim', async () => {

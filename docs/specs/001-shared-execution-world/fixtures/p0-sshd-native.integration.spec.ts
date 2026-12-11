@@ -28,6 +28,7 @@ import { DshOssFileSystem } from './oss-fs/src/dsh-filesystem.ts'
 import { OssWorkspaceStore } from './oss-fs/src/oss-workspace-store.ts'
 import { P0HttpWorkspaceObjects, startP0WorkspaceObjectsServer } from './p0-ssh-workspace-objects.mjs'
 import { liveOssRequested, openNativeLiveOss } from './p0-native-live-oss.mjs'
+import { createNativeEvidence } from './p0-native-evidence.mjs'
 
 function required(name: string): string {
   const value = process.env[name]
@@ -87,6 +88,11 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
   const sessionId = brandString<SessionId>('p0-openssh-native')
   const scratch = await mkdtemp(join(tmpdir(), 'seamfold-p0-sshd-live-'))
   const workspaceRoot = join(scratch, 'workspace')
+  const evidence = createNativeEvidence({
+    candidate: 'B', backend: live ? 'alibaba-oss' : 'loopback-memory', workspace, sessionId,
+    imageId, root: workspaceRoot, filesystem: 'DshOssFileSystem',
+    subprocess: 'SshSubprocessRuntime → ProjectedSubprocessRuntime',
+  })
   const objectServer = await startP0WorkspaceObjectsServer({ workspace, backend: live?.client(), isAppendConflict: live?.isAppendConflict })
   let active = true
   const sshDirectory = join(homedir(), '.ssh')
@@ -210,55 +216,87 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
     await client.plugin(ToolBash, { enableRunInBackground: false, promoteOnTimeout: false })
     const harness = await mountAgentLoopTestHarness(client)
     const agent = await harness.create(sessionId, {}, { cwd: workspaceRoot })
-    let callId = 0
-    const call = (name: string, args: unknown) => executeModelToolFixture(client!, {
-      name, arguments: args, agent, callId: brandString<ToolCallId>(`openssh-p0-${++callId}`),
-      signal: new AbortController().signal,
-    })
+    let count = 0
+    const call = async (name: string, args: unknown) => {
+      const callId = brandString<ToolCallId>(`openssh-p0-${++count}`)
+      const result = await executeModelToolFixture(client!, {
+        name, arguments: args, agent, callId, signal: new AbortController().signal,
+      })
+      evidence.recordCall(callId, name, result)
+      return result
+    }
     const tools = client.tools.getAll(agent).map(definition => projectToolSchema(definition, true))
       .sort((a, b) => a.name.localeCompare(b.name, 'en'))
-    await expect(`${JSON.stringify(tools, null, 2)}\n`).toMatchFileSnapshot('./seamfold-p0-tool-schemas.json')
+    const schema = `${JSON.stringify(tools, null, 2)}\n`
+    await expect(schema).toMatchFileSnapshot('./seamfold-p0-tool-schemas.json')
     const key = `${workspace}/sample.txt`
-    expect((await call('write', { file_path: 'sample.txt', content: 'before' })).isError).toBe(false)
+    expect((await call('write', { file_path: 'sample.txt', content: 'keep\nbefore' })).isError).toBe(false)
     const readCommand = await call('bash', { command: 'cat sample.txt', description: 'OpenSSH gVisor read' })
     const modeTraceNow = await readFile(helperModes, 'utf8').catch(() => '')
     if (readCommand.error) console.error('SSH P0 diagnostic', readCommand.error, readCommand.error.info, readCommand.error.cause)
     expect(readCommand.error, `${JSON.stringify(readCommand.error, (key, value) => key === 'cause' ? String(value) : value)}\n${modeTraceNow}\n${await readFile(helperLog, 'utf8').catch(() => '')}\n${Buffer.concat(sshdOutput).toString('utf8').slice(-1200)}`).toBeUndefined()
     const helperTrace = await readFile(helperLog, 'utf8').catch(() => '')
-    expect(readCommand.value, `${JSON.stringify(readCommand.value)}\n${helperTrace}`).toMatchObject({ exitCode: 0, stdout: { text: 'before' } })
-    expect((await call('bash', { command: "printf 'updated' > sample.txt", description: 'OpenSSH gVisor update' })).isError).toBe(false)
-    expect((await call('edit', { file_path: 'sample.txt', old_string: 'before', new_string: 'stale' })).error)
+    expect(readCommand.value, `${JSON.stringify(readCommand.value)}\n${helperTrace}`).toMatchObject({ exitCode: 0, stdout: { text: 'keep\nbefore' } })
+    const before = (await store.get(key))!
+    evidence.file('write-bash-read', 'sample.txt', before)
+    expect((await call('read', { file_path: 'sample.txt' })).isError).toBe(false)
+    expect(await call('bash', { command: "printf 'keep\\nupdated' > sample.txt", description: 'OpenSSH gVisor update' }))
+      .toMatchObject({ isError: false, value: { exitCode: 0 } })
+    expect((await call('edit', { file_path: 'sample.txt', old_string: 'keep', new_string: 'stale' })).error)
       .toMatchObject({ info: { code: 'FS_STALE_VERSION' } })
-    expect(Buffer.from((await store.get(key))!.body).toString()).toBe('updated')
+    const updated = (await store.get(key))!
+    expect(Buffer.from(updated.body).toString()).toBe('keep\nupdated')
+    expect(updated.version).not.toBe(before.version)
+    evidence.file('bash-update-stale-edit', 'sample.txt', updated)
     expect((await call('read', { file_path: 'sample.txt' })).isError).toBe(false)
     expect((await call('edit', { file_path: 'sample.txt', old_string: 'updated', new_string: 'edited' })).isError).toBe(false)
     const editedRead = await call('bash', { command: 'cat sample.txt', description: 'OpenSSH gVisor edited read' })
     expect(editedRead.error, JSON.stringify(editedRead.error)).toBeUndefined()
-    expect(editedRead.value).toMatchObject({ exitCode: 0, stdout: { text: 'edited' } })
-    const editedVersion = (await store.get(key))!.version
+    expect(editedRead.value).toMatchObject({ exitCode: 0, stdout: { text: 'keep\nedited' } })
+    const edited = (await store.get(key))!
+    evidence.file('edit-bash-read', 'sample.txt', edited)
+    const editedVersion = edited.version
     setSandboxMode(agent.session, 'read-only')
     const denied = await call('bash', { command: "printf 'denied' > sample.txt", description: 'OpenSSH gVisor read-only denial' })
     expect(denied.error, JSON.stringify(denied.error)).toBeUndefined()
     expect(denied.value).toMatchObject({ exitCode: 1, sandbox: { mode: 'read-only', denied: true, enforcement: 'full' } })
     expect((await store.get(key))!.version).toBe(editedVersion)
     setSandboxMode(agent.session, 'workspace-write')
-    expect((await call('bash', { command: "printf 'created' > generated.txt", description: 'OpenSSH gVisor create' })).isError).toBe(false)
+    expect(await call('bash', { command: "printf 'created' > generated.txt", description: 'OpenSSH gVisor create' }))
+      .toMatchObject({ isError: false, value: { exitCode: 0 } })
     expect(JSON.stringify((await call('read', { file_path: 'generated.txt' })).content)).toContain('created')
+    evidence.file('bash-create-read', 'generated.txt', (await store.get(`${workspace}/generated.txt`))!)
     expect(await store.activeExecution()).toBeUndefined()
-    const modeTrace = await readFile(helperModes, 'utf8')
-    expect(modeTrace).toContain('read-only 1\n')
-    expect(modeTrace).toContain('workspace-write 1\n')
+    const marker = `${workspace}/mapping-marker.txt`
+    const mappingCommand = { command: "printf 'mapping control' > mapping-marker.txt", description: 'Probe OpenSSH workspace mapping' }
+    const executions = (trace: string) => trace.split('\n').filter(line => line.startsWith('execute ')).length
+    const beforeControl = await readFile(helperModes, 'utf8')
+    expect(beforeControl).toContain('read-only 1\n')
+    expect(beforeControl).toContain('workspace-write 1\n')
+    const positive = await call('bash', mappingCommand)
+    expect(positive.error, positive.error?.message).toBeUndefined()
+    expect(positive.value).toMatchObject({ exitCode: 0 })
+    const beforeDenied = await readFile(helperModes, 'utf8')
+    expect(executions(beforeDenied)).toBe(executions(beforeControl) + 1)
+    const control = (await store.get(marker))!
+    expect(Buffer.from(control.body).toString()).toBe('mapping control')
+    evidence.file('mapping-positive-control', 'mapping-marker.txt', control)
+    await store.delete(marker)
+
     const nested = `${workspaceRoot}/nested`
     await store.put(`${workspace}/nested/seed.txt`, Buffer.from('fixture'))
     await client.workingDirectory.set(agent, nested)
     await store.delete(`${workspace}/nested/seed.txt`)
+    expect(await client.fs.stat(await client.fs.resolve(workspaceRoot))).toMatchObject({ type: 'directory' })
     active = false
     const spawnSpy = vi.spyOn(client.subprocess, 'spawn')
-    expect(await call('bash', { command: "printf denied > denied.txt", description: 'Reject stale OpenSSH mapping' }))
-      .toMatchObject({ isError: true, error: { info: { code: 'FS_PERMISSION_DENIED' } } })
+    expect(await call('bash', mappingCommand)).toMatchObject({ isError: true, error: { info: { code: 'FS_PERMISSION_DENIED' } } })
     expect(spawnSpy).not.toHaveBeenCalled()
-    expect(await readFile(helperModes, 'utf8')).toBe(modeTrace)
-    expect(await store.get(`${workspace}/denied.txt`)).toBeUndefined()
+    expect(client.workingDirectory.get(agent.session)).toBe(nested)
+    expect(await readFile(helperModes, 'utf8')).toBe(beforeDenied)
+    expect(await store.get(marker)).toBeUndefined()
+    expect(await store.activeExecution()).toBeUndefined()
+    evidence.report(schema, { rejectedStarts: 0, controlStarts: 1, cwdAfterRejection: nested }, executions(beforeDenied))
   } finally {
     await client?.fiber.dispose()
     if (originalSshConfig === undefined) await rm(sshConfig, { force: true })
@@ -297,4 +335,4 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
     await rm(scratch, { recursive: true, force: true })
     if (dshHome) await rm(dshHome, { recursive: true, force: true })
   }
-}, 240_000)
+}, 600_000)

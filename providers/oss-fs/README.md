@@ -17,6 +17,16 @@ The local contract tests use a memory transport and a fake OSS SDK client. For t
 - `SEAMFOLD_P0_OSS_ENDPOINT`, `SEAMFOLD_P0_OSS_REGION`, `SEAMFOLD_P0_OSS_BUCKET`, and `SEAMFOLD_P0_OSS_PREFIX` identify the dedicated, unversioned test bucket and reserved prefix. For Hangzhou, set the endpoint to `https://oss-cn-hangzhou.aliyuncs.com` and the region to `oss-cn-hangzhou`. The SDK prepends the separately configured bucket name.
 - `SEAMFOLD_P0_OSS_ACCESS_KEY_ID`, `SEAMFOLD_P0_OSS_ACCESS_KEY_SECRET`, and `SEAMFOLD_P0_OSS_STS_TOKEN` must come from the approved local secret provider. Do not place them in files, command arguments, or logs. Use an identity with only the required test-bucket object operations and `GetBucketVersioning`; do not grant delete, policy, or bucket-configuration mutation access to the test identity.
 
+The STS role needs these grants on the approved bucket and reserved prefix. Replace the placeholders with the bucket owner's account ID and test resource names.
+
+| RAM action | Resource | Probe API |
+| --- | --- | --- |
+| `oss:GetBucketVersioning` | `acs:oss:*:<account-id>:<bucket>` | `GetBucketVersioning` |
+| `oss:GetObject` | `acs:oss:*:<account-id>:<bucket>/<prefix>/*` | `GetObject`, `HeadObject` |
+| `oss:PutObject` | `acs:oss:*:<account-id>:<bucket>/<prefix>/*` | `PutObject`, `AppendObject` |
+
+See the [OSS RAM permission reference](https://www.alibabacloud.com/help/en/ram/api-object-storage-service) and [AppendObject permissions](https://www.alibabacloud.com/help/en/oss/developer-reference/appendobject).
+
 Before writing test objects, `test:oss` calls OSS `GetBucketVersioning` and refuses both `Enabled` and `Suspended`; a missing versioning status is required for the P0 AppendObject journal contract. The test does not attempt to change the bucket configuration. Use a dedicated, unversioned test bucket and a reserved prefix with an approved cleanup owner. The live probe creates synthetic objects under a unique run prefix and prints it for separately approved cleanup; the run identity cannot delete objects. The live OSS probe exercises OSS object APIs only and is narrower evidence than the native DSH/gVisor acceptance matrix.
 
 ## Native acceptance with Alibaba OSS
