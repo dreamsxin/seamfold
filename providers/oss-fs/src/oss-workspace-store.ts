@@ -3,6 +3,9 @@ import type { VersionedObject, VersionedObjectStore, PutObjectOptions } from './
 import { ObjectStoreConflictError } from './object-store.ts'
 import { normalizeWorkspacePath } from './path.ts'
 import { AppendPositionConflict, type WorkspaceObjects } from './workspace-objects.ts'
+import { assertProjectionSize, type ProjectionChange, type ProjectionRevision, type WorkspaceProjection } from './workspace-projection.ts'
+
+export type { ProjectionChange, ProjectionRevision, WorkspaceProjection } from './workspace-projection.ts'
 
 interface ContentRef {
   id: string
@@ -47,8 +50,6 @@ const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 const maxJournalBytes = 4 * 1024 * 1024
 const maxContentBytes = 8 * 1024 * 1024
-const maxProjectionBytes = 32 * 1024 * 1024
-const maxProjectionFiles = 1024
 const idPattern = /^[0-9a-f-]{36}$/
 const digestPattern = /^[0-9a-f]{64}$/
 
@@ -61,24 +62,6 @@ export class WorkspaceCommitUnknown extends Error {
     this.operationId = operationId
     this.position = position
   }
-}
-
-export interface ProjectionRevision {
-  readonly workspace: string
-  readonly generation: number
-  readonly position: number
-  readonly digest: string
-}
-
-export interface WorkspaceProjection {
-  readonly revision: ProjectionRevision
-  readonly files: readonly VersionedObject[]
-}
-
-export interface ProjectionChange {
-  path: string
-  expected: string | null
-  body: Uint8Array | null
 }
 
 /** Append-only P0 storage candidate. One instance serves one trusted workspace. */
@@ -172,9 +155,7 @@ export class OssWorkspaceStore implements VersionedObjectStore {
       }
       let totalBytes = 0
       for (const file of state.files.values()) totalBytes += file.content.bytes
-      if (state.files.size > maxProjectionFiles || totalBytes > maxProjectionBytes) {
-        throw new Error('P0 workspace projection exceeds its size limit')
-      }
+      assertProjectionSize(state.files.size, totalBytes)
       const files: VersionedObject[] = []
       for (const path of [...state.files.keys()].sort()) {
         files.push(await this.readFile(`${this.workspace}/${path}`, state.files.get(path)!))

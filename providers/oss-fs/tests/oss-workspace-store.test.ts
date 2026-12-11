@@ -3,6 +3,8 @@ import { Buffer } from 'node:buffer'
 import { test } from 'node:test'
 import { OssWorkspaceStore, WorkspaceCommitUnknown } from '../src/oss-workspace-store.ts'
 import { ObjectStoreConflictError } from '../src/object-store.ts'
+import { WorkspacePathError } from '../src/path.ts'
+import { projectionChanges } from '../src/workspace-projection.ts'
 import { AliOssWorkspaceObjects, AppendPositionConflict, type AliOssClient } from '../src/workspace-objects.ts'
 
 import { MemoryObjects } from './memory-objects.ts'
@@ -141,6 +143,52 @@ test('rejects oversized projections before downloading any file content', async 
     append: objects.append.bind(objects),
   }, workspace)
   await assert.rejects(reader.readProjection(1), /projection exceeds its size limit/)
+})
+
+test('publishes observed same-byte rewrites and preserves versions of untouched files', async () => {
+  const store = new OssWorkspaceStore(new MemoryObjects(), workspace)
+  await store.advanceGeneration(0)
+  const original = await store.put(key, bytes('original'))
+  const untouched = await store.put(other, bytes('untouched'))
+  const removed = await store.put(`${workspace}/remove.txt`, bytes('remove'))
+  const projection = await store.readProjection(1)
+  const before = projection.files.map((file, index) => ({
+    path: file.key.slice(workspace.length + 1), body: file.body, device: 1n, inode: BigInt(index + 1), ctimeNs: 100n,
+  }))
+  const after = before.filter(({ path }) => path !== 'remove.txt').map(file =>
+    file.path === 'a.txt' ? { ...file, ctimeNs: 101n } : file,
+  )
+  const added = { path: 'new.txt', body: Buffer.from('new'), device: 1n, inode: 4n, ctimeNs: 101n }
+  const effects = projectionChanges(projection, before, [...after, added])
+  assert.deepEqual(effects, [
+    { path: 'a.txt', expected: original.version, body: original.body },
+    { path: 'remove.txt', expected: removed.version, body: null },
+    { path: 'new.txt', expected: null, body: bytes('new') },
+  ])
+  added.body.fill(0)
+  await store.publishProjection(1, effects)
+  const rewritten = await store.get(key)
+  assert.notEqual(rewritten?.version, original.version)
+  assert.deepEqual(rewritten?.body, original.body)
+  assert.deepEqual(await store.get(other), untouched)
+  assert.equal(await store.get(removed.key), undefined)
+  assert.deepEqual((await store.get(`${workspace}/new.txt`))?.body, bytes('new'))
+  await assert.rejects(store.put(key, bytes('stale'), { expectedVersion: original.version }), ObjectStoreConflictError)
+})
+
+test('does not derive publication effects from an invalid projection capture', async () => {
+  const store = new OssWorkspaceStore(new MemoryObjects(), workspace)
+  await store.advanceGeneration(0)
+  const file = await store.put(key, bytes('base'))
+  const projection = await store.readProjection(1)
+  const before = { path: 'a.txt', body: file.body, device: 1n, inode: 1n, ctimeNs: 100n }
+  assert.deepEqual(projectionChanges(projection, [before], [before]), [])
+  assert.throws(() => projectionChanges(projection, [], []), /baseline file set/)
+  assert.throws(() => projectionChanges(projection, [{ ...before, body: bytes('wrong') }], []), /baseline differs/)
+  assert.throws(() => projectionChanges(projection, [before], [before, before]), /duplicate path/)
+  assert.throws(() => projectionChanges(projection, [before], [{ ...before, path: '../outside' }]), WorkspacePathError)
+  assert.throws(() => projectionChanges(projection, [before], [{ ...before, device: 2n }]), /device or clock changed/)
+  assert.throws(() => projectionChanges(projection, [before], [{ ...before, ctimeNs: 99n }]), /device or clock changed/)
 })
 
 test('reconciles a lost success response without a duplicate append', async () => {

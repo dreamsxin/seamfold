@@ -59,11 +59,36 @@ runner 探针镜像配置摘要为 `sha256:628ab07799fad8a19754480b33ac381be8c55
 
 试验命名空间及其中资源均已清理。`TASK-003` 已取得开发环境的基础证据。默认 runner 在本次受限配置下不可用，A/B 的 DSH 单次调用隔离与未就绪绑定拒绝仍未通过。
 
+### 节点侧写入对照
+
+在 `docker-desktop` 的 `gvisor` RuntimeClass 用合成数据验证磁盘 `emptyDir`。命令 Pod 使用非 root UID、`RuntimeDefault` seccomp、只读根文件系统、空 capabilities、无服务账户令牌，并置于独立的默认拒绝网络命名空间。运行时显示 `/workspace` 为 `9p`、`directfs`、`remote_revalidating`。扩展探针镜像配置 ID 为 `sha256:2b86247efe9630e883eb9783ef14872de30f7f38efe07025b02eb9d1e1c87459`。
+
+在命令启动前和 `kubectl exec` 返回后，由节点读取该 Pod UID 对应 `emptyDir` 的文件 inode、纳秒 `ctime` 和 SHA-256。三轮扩展探针和另一次归档清单复跑得到一致结果。
+
+| 命令操作 | 节点观测 |
+| --- | --- |
+| `pwrite` 写入相同字节 | `ctime` 改变，内容摘要相同。 |
+| 共享映射写入相同字节，分别使用和省略 `msync` | 两者 `ctime` 均改变，内容摘要均相同。 |
+| 共享映射写入不同字节 | `ctime` 与内容摘要均改变。 |
+| 删除后以相同字节重建 | `ctime` 改变，扩展探针三轮均复用 inode，内容摘要相同。 |
+| 仅打开、仅建立可写共享映射、仅同步可写共享映射、未访问 | 四组的 `ctime` 与内容摘要均保持相同。 |
+
+复现使用[探针源码](fixtures/p0-projection-write-probe.c)和[清单](fixtures/p0-projection-write-probe.yaml)。在 Linux 使用 `gcc -std=c11 -Wall -Wextra -Werror -O2 -static p0-projection-write-probe.c -o write-probe`，将二进制以 `0755` 放到 Alpine 镜像的 `/usr/local/bin/write-probe`。实验以 `alpine:3@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc` 为基础镜像。将镜像以清单指定的标签导入目标节点 containerd 的 `k8s.io` namespace，再创建清单资源。等待 Pod Ready，取得其 UID。分别在运行以下命令前后，从受信任节点进入 `/var/lib/kubelet/pods/<UID>/volumes/kubernetes.io~empty-dir/projection`，对每个文件运行 `stat -c 'device=%d;inode=%i;ctime=%z'` 和 `sha256sum`。记录后清理专用探针命名空间。
+
+```sh
+kubectl --context docker-desktop -n seamfold-p0-write-probe-20261211 \
+  exec projection-write-evidence -- sh -ec 'cd /workspace; exec /usr/local/bin/write-probe'
+```
+
+探针命名空间和 Pod 已清理。该结果验证了指定卷类型与运行时配置在合成样本中的可观测性。真实执行还须从主管确认单一写者、卷身份和受管进程清理，验证时钟间隔、目录操作和异常路径。DSH 请求链、OSS 发布和进程清理未在此探针中执行。
+
 ## OSS 候选存储实现进度
 
-已实现 `OssWorkspaceStore` 和 `AliOssWorkspaceObjects`。本地 `npm --prefix providers/oss-fs test` 覆盖重建、同字节重写、条件写入竞争、旧世代拒绝、应答核对、待核对状态和损坏检测，并覆盖投影读取的大小限制和旧修订拒绝，共 9 项通过。测试端使用内存传输和受控 SDK 替身。真实 OSS 的 `test:oss` 新增未决预留阻断、独立客户端取消及旧世代发布拒绝用例，语法检查通过，运行所需的非生产 OSS 配置尚未确认。未决预留已进入 OSS 提交记录。本地用例证明服务重建后仍拒绝写入与接替，受信任的取消操作完成后才能继续。实际 OSS 主服务与执行主管装配待验证。
+已实现 `OssWorkspaceStore` 和 `AliOssWorkspaceObjects`。本地 `npm --prefix providers/oss-fs test` 覆盖重建、同字节重写、条件写入竞争、旧世代拒绝、应答核对、待核对状态和损坏检测，并覆盖投影读取的大小限制和旧修订拒绝，共 11 项通过。测试端使用内存传输和受控 SDK 替身。真实 OSS 的 `test:oss` 新增未决预留阻断、独立客户端取消及旧世代发布拒绝用例，语法检查通过，运行所需的非生产 OSS 配置尚未确认。未决预留已进入 OSS 提交记录。本地用例证明服务重建后仍拒绝写入与接替，受信任的取消操作完成后才能继续。实际 OSS 主服务与执行主管装配待验证。
 
 存储回归用例先在一个已确认修订开始读取投影，再由独立写者重写相同字节。投影仍包含原修订的文件与版本，启动前复核拒绝该凭据。用例确认未修改路径的版本保持不变，并拒绝其他工作区凭据、旧世代及未决预留。超出 32 MiB 的投影在下载任何内容对象前被拒绝。以上证据覆盖候选存储契约。主管持有启动许可、将文件投影到 Pod 和提交真实命令效果仍待验证。
+
+`TASK-011` 的变更计算接收受信任节点观察，逐项验证初始清单匹配 OSS。测试将同字节重写、创建、删除与未修改对照生成的效果交给实际候选存储。新版本拒绝旧写入，未改路径保留版本。异常用例拒绝错误初始内容、重复或越界路径、设备变化和时钟回退。存储测试覆盖的是观察到发布的本地接口，主管仍须把真实 Pod 采集和退出证据接入。
 
 本地 DSH `ctx.fs` 候选也已装配并通过两个测试文件、10 项测试。原生工具用例将 DSH `read`、`write`、`edit` 和观察策略接到候选存储。覆盖首次写、读取、外部更新后旧 `edit` 拒绝、重新观察后的成功编辑，以及执行绑定失效时禁止发布。用例使用内存 OSS 传输，未在 gVisor 内由候选 `bash` 写入。[复现命令](../../../providers/oss-fs/README.md#dsh-contract-tests)。
 
