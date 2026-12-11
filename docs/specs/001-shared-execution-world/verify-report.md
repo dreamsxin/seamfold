@@ -7,18 +7,18 @@
 
 ## 结论
 
-当前不能声称 P0 已完成。候选 A 已在真实 gVisor 上完成 DSH 原生工具与候选存储的合成联调。该轮存储采用内存 OSS 传输，候选 B 的 POSIX SSH helper 仍待实测。六项 AC 仍待在同一个 DSH 原生会话、真实 OSS 工作区及目标沙箱环境中运行。因此 ADR-P0-001 和 ADR-P0-002 继续保持“提案，待证据验证与人工批准”，不得进入生产设计或合并。
+当前不能声称 P0 已完成。候选 A 的六项 DSH 原生工具动作已在真实 gVisor 上完成合成联调，工具 schema、Provider 选路、只读和子目录 cwd 均有证据。该轮存储采用内存 OSS 传输。候选 B 的 POSIX SSH helper 和真实 OSS 工作区仍未验收。因此 ADR-P0-001 和 ADR-P0-002 继续保持“提案，待证据验证与人工批准”，不得进入生产设计或合并。
 
 ## 验收矩阵
 
 | 需求 | 验收条件 | 证据 | 结论 |
 | --- | --- | --- | --- |
-| `REQ-001` | `write` 后原生 `bash` 立即读到 A | 候选 A 在真实 gVisor 上使用内存 OSS 传输，`write` 后原生 Bash 立即读取初始内容。 | 合成对照有证据，目标组合待验收 |
-| `REQ-002` | `edit` 后原生 `bash` 立即读到 B | 候选 A 在真实 gVisor 上使用内存 OSS 传输，`edit` 后原生 Bash 立即读取更新内容。 | 合成对照有证据，目标组合待验收 |
-| `REQ-003` | `bash` 创建后原生 `read` 读到内容 | 候选 A 在真实 gVisor 创建文件并完成发布后，原生 `read` 立即取得内容。验证使用内存 OSS 传输。 | 合成对照有证据，目标组合待验收 |
-| `REQ-004` | 旧观察的 `edit` 返回 `FS_STALE_VERSION` 且保留 Bash 写入 | 候选 A 在真实 gVisor 修改文件，原生 `edit` 拒绝旧观察并保留 Bash 更新。验证使用内存 OSS 传输。 | 合成对照有证据，目标组合待验收 |
-| `REQ-005` | 无法映射路径在 shell 启动前返回可区分错误 | 候选 A 失效绑定触发 `FS_PERMISSION_DENIED`。`spawn` 调用数及分配 Pod 数均未增加。 | 合成对照有证据，目标组合待验收 |
-| `REQ-006` | 原生 schema 兼容、实际 Provider 路由同一工作区、无租户字段 | 候选 A 工具 schema 与快照一致。受信任边界记录投影工作区、执行世代、cwd 及 gVisor 运行身份。 | 合成对照有证据，目标组合待验收 |
+| `REQ-001` | `write` 后原生 `bash` 立即读到 A | 候选 A 的真实 gVisor Pod 在 Bash 读取初始内容，随后由 `read` 确认同一存储内容。后端为内存 OSS。 | 候选 A 合成存储通过；真实 OSS/B 待验收 |
+| `REQ-002` | `edit` 后原生 `bash` 立即读到 B | 候选 A 的真实 gVisor Pod 在原生 `edit` 后读取更新内容。后端为内存 OSS。 | 候选 A 合成存储通过；真实 OSS/B 待验收 |
+| `REQ-003` | `bash` 创建后原生 `read` 读到内容 | 候选 A 的真实 gVisor Pod 创建文件并由原生 `read` 立即读回。后端为内存 OSS。 | 候选 A 合成存储通过；真实 OSS/B 待验收 |
+| `REQ-004` | 旧观察的 `edit` 返回 `FS_STALE_VERSION` 且保留 Bash 写入 | 候选 A 的真实 gVisor Pod 修改文件，持有旧观察的 `edit` 返回 `FS_STALE_VERSION` 且 Bash 更新保留。后端为内存 OSS。 | 候选 A 合成存储通过；真实 OSS/B 待验收 |
+| `REQ-005` | 无法映射路径在 shell 启动前返回可区分错误 | 撤销候选 A 的实际工作区绑定后原生 Bash 返回 `FS_PERMISSION_DENIED`；shell `spawn` 和 gVisor Pod 均未启动。 | 候选 A 通过；真实 OSS/B 待验收 |
+| `REQ-006` | 原生 schema 兼容、实际 Provider 路由同一工作区、无租户字段 | 锁定 DSH schema 快照一致；原生工具经配对 Provider 路由到同一候选 A 工作区，含 gVisor 实际镜像和容器身份。schema 无租户参数。 | 候选 A 合成存储通过；真实 OSS/B 待验收 |
 
 ## 已执行检查
 
@@ -131,19 +131,31 @@ node "$fixture/p0-gvisor-supervisor.live.mjs" "$buildDir\observer"
 | 工作目录恢复的 `processPath` 拒绝和工具 schema | 撤销绑定后返回 `FS_PERMISSION_DENIED`，未到达 `spawn`。原生工具快照与锁定快照一致。 |
 | Provider 调用消费和生命周期 | 拒绝缺失、跨装配、重复、旧世代和越界路径。同步句柄通过 stdin、独立 stdout/stderr、退出状态、取消和清理等待对照。运行环境仅收到通过清洗的显式变量。 |
 
-[DSH 契约复现命令](../../../providers/oss-fs/README.md#dsh-contract-tests)运行 13 项测试，其中新增 3 项配对 Provider 用例。生产源码按上游 TypeScript 项目引用检查通过。这组测试使用合成驱动执行预定义效果，六项产品验收仍待在实际 gVisor 与非生产 OSS 上运行。
+[DSH 契约复现命令](../../../providers/oss-fs/README.md#dsh-contract-tests)运行 13 项测试，其中新增 3 项配对 Provider 用例。生产源码按上游 TypeScript 项目引用检查通过。这组 DSH 契约测试使用合成驱动执行预定义效果；下方另有同一原生工具链在真实 gVisor 上的集成记录。两组均使用内存 OSS 传输。
 
 ## 原生 DSH 与真实 gVisor 联调
 
-在锁定 DSH checkout 从原生工具注册表调用 `read`、`write`、`edit` 和 `bash`。候选 A 使用配对 Provider、执行主管和真实 Docker Desktop gVisor Pod。原生工具与节点驱动通过主管交接工作区投影，存储端采用内存 OSS 传输。
+**结果：** 候选 A 对应的六项原生调用验收均已在真实 gVisor 上通过合成存储驱动。此结果不是持久 OSS 验收、候选 B 验收或 P0 完成批准。
 
-- 同一会话覆盖 AC-001 至 AC-006 对应的动作。`read`/`edit`/`write` 与真实 Bash 共享内容，旧观察返回 `FS_STALE_VERSION`。绑定失效时命令未进入 `spawn`。原生工具 schema 与锁定快照一致。
+在锁定 DSH checkout 从原生工具注册表调用 `read`、`write`、`edit` 和 `bash`。候选 A 使用配对 Provider、执行主管和真实 Docker Desktop gVisor Pod。原生工具与节点驱动通过主管交接工作区投影，存储端采用内存 OSS 传输。锁定 DSH `0.2.3-alpha.4`，Node `v24.22.3` / pnpm `11.28.5`。
+
+- 同一会话覆盖 AC-001 至 AC-006 对应的动作，包括新子目录的 Bash cwd 映射。`read`/`edit`/`write` 与真实 Bash 共享内容，旧观察返回 `FS_STALE_VERSION`。绑定失效时命令未进入 `spawn`。原生工具 schema 与锁定快照一致。
 - 切换同一会话到 `read-only` 后，真实 Bash 仍能读回文本，覆盖被只读挂载拒绝，原版本保持一致。切回 `workspace-write` 后，子目录调用显示正确 `$PWD` 并读到子目录文件。准备投影时对 `fsGroup` 导致的种子目录 setgid 继承做权限规范化。
 - 主管核对一共分配的 7 个 Pod，与每次已批准的原生命令对应。驱动校验固定镜像、实际挂载、命令容器的 CRI 终止及任务已移除后才读取投影。Bash 变量和命令替换保持原义，退出后的 CRI 日志按 stdout/stderr 分流。所有资源在试验后清理。
 
-复现先按[节点采集器步骤](#真实-gvisor-pod-与主管联调)构建 Linux `observer`。运行镜像以 `alpine:3@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc` 为基础，安装 Bash `5.3.9-r2` 后标记为 `seamfold-p0-bash-probe:20261211`，再将镜像导入目标节点 containerd 的 `k8s.io` 镜像空间。本次核对的镜像配置为 `sha256:5adf3bbf656302eccf4e479cdeec96753539fb227b3aedc8395a7c2d563bff96`。如重建镜像，通过 `SEAMFOLD_P0_BASH_IMAGE_ID` 显式指定批准使用的镜像配置摘要。
+复现先按[节点采集器步骤](#真实-gvisor-pod-与主管联调)构建 Linux `observer`。使用[Bash 探针镜像定义](fixtures/Dockerfile.p0-bash)构建 `seamfold-p0-bash-probe:20261211`，Pod CRI 报告的镜像配置 ID 为 `sha256:87b525b5dc81d946c9c098e6ebab87aa7a1680906a584c5a84e3d591ec37273f`。在目标节点重建、导入并通过原生集成测试复核。本地构建后用 `docker save` 导出，由部署者导入节点的 containerd `k8s.io` 镜像空间。重建镜像后须复核摘要并显式设置 `SEAMFOLD_P0_BASH_IMAGE_ID`。
 
-从已准备的锁定 DSH checkout 根目录执行以下命令。`SEAMFOLD_REPO` 指向 Seamfold 的检出目录。WSL Ubuntu 通过 Windows `kubectl.exe` 和 `wsl.exe` 访问本地目标集群。
+先在 Windows PowerShell 设置并将 Bash 镜像导入 Kubernetes 节点：
+
+```powershell
+$fixture = 'D:\work\seamfold\docs\specs\001-shared-execution-world\fixtures'
+$tag = 'seamfold-p0-bash-probe:20261211'
+docker --context desktop-linux build --pull=false -f "$fixture\Dockerfile.p0-bash" -t $tag "$fixture"
+docker --context desktop-linux image save -o 'D:\seamfold-p0-driver-20261211\bash.tar' $tag
+wsl.exe -d docker-desktop -u root -- sh -lc 'k=$(pidof kubelet); nsenter -t "$k" -m -p -u -i -n -r -w -- ctr -n k8s.io images import --platform linux/amd64 - < /mnt/host/d/seamfold-p0-driver-20261211/bash.tar'
+```
+
+镜像配置摘要应与夹具的默认值相同；变更摘要前须复核新建镜像内容。随后从已准备的锁定 DSH checkout 根目录运行以下命令。`SEAMFOLD_REPO` 指向 Seamfold 的检出目录。WSL Ubuntu 通过 Windows `kubectl.exe` 和 `wsl.exe` 访问本地目标集群。
 
 ```bash
 fixture=packages/fs/tool-fs/tests/seamfold-oss-fs
@@ -153,6 +165,7 @@ cp "$SEAMFOLD_REPO"/providers/oss-fs/src/*.ts "$fixture/src/"
 cp "$SEAMFOLD_REPO"/providers/oss-fs/tests/memory-objects.ts "$fixture/tests/"
 cp "$source"/{p0-gvisor-driver.mjs,p0-native-gvisor.integration.spec.ts,seamfold-p0-tool-schemas.json} "$fixture/tests/"
 SEAMFOLD_P0_OBSERVER_WIN='D:/seamfold-p0-driver-20261211/observer' \
+SEAMFOLD_P0_BASH_IMAGE_ID='sha256:87b525b5dc81d946c9c098e6ebab87aa7a1680906a584c5a84e3d591ec37273f' \
   pnpm exec vitest run --maxWorkers=1 "$fixture/tests/p0-native-gvisor.integration.spec.ts"
 ```
 
