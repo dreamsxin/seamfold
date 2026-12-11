@@ -38,7 +38,26 @@
 - API `/readyz` 返回 `ok`，节点 Ready，系统 Pod 全部 Running。探针 Pod 和对应 shim 已退出，保留 `RuntimeClass/gvisor`。
 - 配置位于当前 kind 节点内，Docker Desktop 重建节点后须重新安装并复跑探针。原始配置备份在节点内的 `/etc/containerd/config.toml.seamfold-pre-gvisor-20261207.2`。需要回退时先排空使用该 handler 的 Pod，再恢复备份并重启该节点的 containerd，最后验证节点健康。
 
-`TASK-003` 仍待验证候选 namespace 的配额和网络策略、未就绪绑定的拒绝路径，以及 A/B 执行端的 DSH runner、策略正负对照和失败关闭。
+### 配额、出站与默认 runner
+
+在 `seamfold-p0-preflight-20261211` 中以 `restricted` Pod Security 运行两个 `gvisor` 探针 Pod。Pod 禁用服务账号令牌挂载，使用非 root UID、`RuntimeDefault` seccomp、只读根文件系统和空 capabilities。结果如下。
+
+| 探针 | 观测结果 |
+| --- | --- |
+| Pod 配额 | `ResourceQuota` 为 `pods: 2`。两个 Pod 就绪后用 API 服务端 dry-run 创建第三个，返回 `Forbidden: exceeded quota: pods`（`requested: pods=1, used: pods=2, limited: pods=2`）。 |
+| 出站正负对照 | 尚未设置策略时，客户端经 TCP 8080 收到 `seamfold-ok`。创建仅允许指定标签目标的出站策略后，新连接在第 4 次采样超时。给目标加上允许标签后，首次重试恢复响应。结论限于同命名空间两个 gVisor Pod 的这条路径，候选的真实出站仍须独立验证。 |
+| Bubblewrap | `0.13.1`，按锁定 DSH 探针参数运行 `bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --die-with-parent -- true`，因无法创建 namespace 退出 `1`。同一参数换成写标记命令后，标记未生成。 |
+| Landlock | 由锁定 DSH 提交的 `native/system/packages/entry/src/main.c` 构建静态 launcher，`landlock-run --probe` 退出 `125`，报告 ABI 不支持或未启用。以 `--ro / --rw /dev/null --rw /tmp --rw /checks/workspace` 执行写标记命令也退出 `125`，标记未生成。 |
+
+runner 探针镜像配置摘要为 `sha256:628ab07799fad8a19754480b33ac381be8c5530d480f9e4eb98db188b2c8520d`。两个失败探针和无 runner 时可写出标记的正对照使用同一 `emptyDir`。这些结果来自 runner 直接调用，DSH 原生 Bash 和 POSIX SSH helper 的失败分类仍待验证。
+
+### 每次调用使用独立 gVisor Pod 的文件效果预检
+
+以同一镜像配置 `sha256:8940f961eb43a83dceedd92c19159e263d03d87d6dea374d105a6baf66b9d506` 启动两个一次性 Pod。init container 给 `/workspace/data` 写入相同合成数据并设置为可写。命令容器的根文件系统只读，始终拒绝写入镜像中权限为 `0777` 的 `/opt/seamfold-outside`。工作区只读挂载时可读取原数据，创建和截断均返回 `Read-only file system`。工作区可写挂载时可新建文件和修改种子内容。
+
+只读根文件系统单独配置时，`/tmp` 和 `/dev/shm` 仍为可写 tmpfs。给只读探针显式设置这两个位置的只读挂载后，`/proc/mounts` 显示 `ro`，两处创建文件均返回 `Read-only file system`。这些是容器挂载效果的对照。还需验证全部可写挂载、DSH 调用、执行绑定、进程清理、可信写入证据与 OSS 提交。
+
+试验命名空间及其中资源均已清理。`TASK-003` 已取得开发环境的基础证据。默认 runner 在本次受限配置下不可用，A/B 的 DSH 单次调用隔离与未就绪绑定拒绝仍未通过。
 
 ## OSS 候选存储实现进度
 
@@ -81,7 +100,7 @@ pnpm exec vitest run packages/shell/tool-bash/tests/seamfold-p0-local-probe.spec
 ## 阻塞与解锁条件
 
 1. 候选计划、设计及任务已由受用户授权的项目经理批准。按计划实现候选、运行本地契约测试。
-2. 在已通过运行时预检的测试集群完成 `TASK-003` 的候选隔离和 DSH 单次调用策略验证。另需确认非生产 OSS 工作区、受限凭证引用和清理范围。
+2. 评审 [候选隔离装配修订](design.md#候选隔离装配修订提案)，用 DSH 原生调用完成 `TASK-003`。真实 OSS 验证仍需要专用非生产桶、独占前缀、受限凭证引用与清理范围。
 3. 装配两个保留 OSS `ctx.fs` 的候选，用同一 DSH 基线验证六项 AC、每次调用策略、旧写者与进程清理、故障语义和实际选路。
 4. 基于候选证据审议两份 ADR。生产设计和任务获批后，实现生产组合并重新完成 P0 原生验收。
 
