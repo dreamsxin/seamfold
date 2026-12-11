@@ -36,7 +36,10 @@ test('only one writer commits at a shared position', async () => {
   const ready = Promise.withResolvers<void>()
   let arrived = 0
   objects.onAppend = async commit => {
-    if (++arrived === 2) ready.resolve()
+    if (++arrived === 2) {
+      objects.onAppend = undefined
+      ready.resolve()
+    }
     await ready.promise
     commit()
   }
@@ -87,21 +90,35 @@ test('reconciles a lost success response without a duplicate append', async () =
     throw new Error('lost response')
   }
   const first = await workspaceStore.put(key, bytes('committed'))
-  assert.equal(attempts, 1)
+  assert.equal(attempts, 2)
   assert.deepEqual(await workspaceStore.get(key), first)
 })
 
-test('keeps unresolved writes unknown and stops this supervisor from advancing', async () => {
+test('retains an unresolved publication across supervisor restart', async () => {
   const objects = new MemoryObjects()
   const workspaceStore = new OssWorkspaceStore(objects, workspace)
   let attempts = 0
-  objects.onAppend = async () => {
-    attempts++
-    throw new Error('unresolved response')
+  objects.onAppend = async commit => {
+    if (++attempts === 1) commit()
+    else throw new Error('unresolved publication response')
   }
-  await assert.rejects(workspaceStore.put(key, bytes('unknown')), WorkspaceCommitUnknown)
-  await assert.rejects(workspaceStore.advanceGeneration(0), WorkspaceCommitUnknown)
-  assert.equal(attempts, 1)
+  let operationId: string | undefined
+  await assert.rejects(workspaceStore.put(key, bytes('unknown')), error => {
+    if (!(error instanceof WorkspaceCommitUnknown)) return false
+    operationId = error.operationId
+    return true
+  })
+  const recovered = new OssWorkspaceStore(objects, workspace)
+  assert.equal(await recovered.get(key), undefined)
+  await assert.rejects(recovered.advanceGeneration(0), WorkspaceCommitUnknown)
+  await assert.rejects(recovered.put(other, bytes('another write')), WorkspaceCommitUnknown)
+  assert.equal(attempts, 2)
+  assert.ok(operationId)
+  await assert.rejects(recovered.abandonReservation('wrong-operation'), ObjectStoreConflictError)
+  objects.onAppend = undefined
+  await recovered.abandonReservation(operationId)
+  assert.equal(await recovered.advanceGeneration(0), 1)
+  assert.equal(await recovered.get(key), undefined)
 })
 
 test('rejects outside paths and fails closed on incomplete journal or bad content', async () => {

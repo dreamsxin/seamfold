@@ -33,7 +33,7 @@
 
 ## OSS 候选存储实现进度
 
-已实现 `OssWorkspaceStore` 和 `AliOssWorkspaceObjects`。本地 `npm --prefix providers/oss-fs test` 覆盖重建、同字节重写、条件写入竞争、旧世代拒绝、应答核对、待核对状态和损坏检测，共 7 项通过。测试端使用内存传输和受控 SDK 替身。仓库附 `test:oss` 合成数据实验入口，尚缺获准的非生产 OSS 配置。未决状态目前仅在服务实例内阻断后续写入，跨进程恢复前仍需持久化未决记录和接替控制。
+已实现 `OssWorkspaceStore` 和 `AliOssWorkspaceObjects`。本地 `npm --prefix providers/oss-fs test` 覆盖重建、同字节重写、条件写入竞争、旧世代拒绝、应答核对、待核对状态和损坏检测，共 7 项通过。测试端使用内存传输和受控 SDK 替身。仓库附 `test:oss` 合成数据实验入口，尚缺获准的非生产 OSS 配置。未决预留已进入 OSS 提交记录。本地用例证明服务重建后仍拒绝写入与接替，受信任的取消操作完成后才能继续。实际 OSS 主服务与执行主管装配待验证。
 
 本地 DSH `ctx.fs` 候选也已装配并通过两个测试文件、10 项测试。原生工具用例将 DSH `read`、`write`、`edit` 和观察策略接到候选存储。覆盖首次写、读取、外部更新后旧 `edit` 拒绝、重新观察后的成功编辑，以及执行绑定失效时禁止发布。用例使用内存 OSS 传输，未在 gVisor 内由候选 `bash` 写入。[复现命令](../../../providers/oss-fs/README.md#dsh-contract-tests)。
 

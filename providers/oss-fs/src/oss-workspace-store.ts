@@ -17,13 +17,14 @@ interface Change {
 }
 
 interface RecordData {
-  format: 1
+  format: 2
   workspace: string
   position: number
   previous: string | null
   id: string
   at: number
   generation: number
+  phase: 'reserve' | 'publish' | 'cancel'
   changes: Change[]
 }
 
@@ -39,6 +40,7 @@ interface Snapshot {
   generation: number
   files: Map<string, StoredFile>
   records: Map<number, string>
+  reservation?: { id: string; position: number }
 }
 
 const encoder = new TextEncoder()
@@ -131,6 +133,22 @@ export class OssWorkspaceStore implements VersionedObjectStore {
     })
   }
 
+  /** Requires a supervisor to establish quiescence before abandoning the operation. */
+  abandonReservation(operationId: string): Promise<void> {
+    return this.serialize(async () => {
+      const state = await this.snapshot()
+      if (state.reservation?.id !== operationId) throw new ObjectStoreConflictError('reservation changed')
+      const record: RecordData = {
+        format: 2, workspace: this.workspace, position: state.position, previous: state.digest,
+        id: operationId, at: Date.now(), phase: 'cancel', generation: state.generation, changes: [],
+      }
+      const { body, digest } = serializeRecord(record)
+      if (record.position + body.byteLength > maxJournalBytes) throw new Error('P0 workspace journal exceeds the size limit')
+      this.apply(state, record, digest, body.byteLength)
+      await this.appendRecord(record, digest, body)
+    })
+  }
+
   publishProjection(generation: number, effects: readonly ProjectionChange[]): Promise<void> {
     const changes = effects.map(effect => ({ ...effect, body: effect.body === null ? null : new Uint8Array(effect.body) }))
     return this.serialize(async () => {
@@ -164,6 +182,7 @@ export class OssWorkspaceStore implements VersionedObjectStore {
       if (!state.records.has(record.position)) throw new WorkspaceCommitUnknown(record.id, record.position)
       this.pending = undefined
     }
+    if (state.reservation) throw new WorkspaceCommitUnknown(state.reservation.id, state.reservation.position)
     return state
   }
 
@@ -201,14 +220,29 @@ export class OssWorkspaceStore implements VersionedObjectStore {
   }
 
   private async commit(state: Snapshot, generation: number, changes: Change[]): Promise<RecordData> {
-    const record: RecordData = {
-      format: 1, workspace: this.workspace, position: state.position, previous: state.digest,
-      id: randomUUID(), at: Date.now(), generation, changes,
+    const now = Date.now()
+    const id = randomUUID()
+    const reservation: RecordData = {
+      format: 2, workspace: this.workspace, position: state.position, previous: state.digest,
+      id, at: now, phase: 'reserve', generation: state.generation, changes: [],
     }
-    const digest = sha256(encoder.encode(JSON.stringify(record)))
-    const body = encoder.encode(`${JSON.stringify({ record, digest })}\n`)
-    if (state.position + body.byteLength > maxJournalBytes) throw new Error('P0 workspace journal exceeds the size limit')
-    this.apply(state, record, digest, body.byteLength)
+    const reserved = serializeRecord(reservation)
+    const publication: RecordData = {
+      ...reservation, phase: 'publish', position: state.position + reserved.body.byteLength,
+      previous: reserved.digest, generation, changes,
+    }
+    const published = serializeRecord(publication)
+    if (publication.position + published.body.byteLength > maxJournalBytes) throw new Error('P0 workspace journal exceeds the size limit')
+    // Validate both transitions before persisting a reservation so malformed
+    // effects cannot strand a pending operation in the journal.
+    this.apply(state, reservation, reserved.digest, reserved.body.byteLength)
+    this.apply(state, publication, published.digest, published.body.byteLength)
+    await this.appendRecord(reservation, reserved.digest, reserved.body)
+    await this.appendRecord(publication, published.digest, published.body)
+    return publication
+  }
+
+  private async appendRecord(record: RecordData, digest: string, body: Uint8Array): Promise<void> {
     this.pending = record
     let appendError: unknown
     try {
@@ -225,7 +259,6 @@ export class OssWorkspaceStore implements VersionedObjectStore {
     if (occupied === undefined) throw new WorkspaceCommitUnknown(record.id, record.position, appendError)
     this.pending = undefined
     if (occupied !== digest) throw new ObjectStoreConflictError('another OSS commit occupies this position')
-    return record
   }
 
   private async snapshot(): Promise<Snapshot> {
@@ -243,13 +276,36 @@ export class OssWorkspaceStore implements VersionedObjectStore {
   }
 
   private apply(state: Snapshot, record: RecordData, digest: string, bytes: number): void {
-    const { format, workspace, position, previous, id, at, generation, changes } = record
-    if (format !== 1 || workspace !== this.workspace || position !== state.position || previous !== state.digest
+    const { format, workspace, position, previous, id, at, phase, generation, changes } = record
+    if (format !== 2 || workspace !== this.workspace || position !== state.position || previous !== state.digest
       || typeof id !== 'string' || !idPattern.test(id) || !Number.isSafeInteger(at)
-      || !Array.isArray(changes) || !Number.isSafeInteger(generation)
-      || (changes.length ? generation !== state.generation : generation !== state.generation + 1)) {
+      || !Array.isArray(changes) || !Number.isSafeInteger(generation)) {
       throw new Error('invalid OSS journal record')
     }
+    if (phase === 'reserve') {
+      if (state.reservation || changes.length || generation !== state.generation) throw new Error('invalid OSS reservation')
+      state.reservation = { id, position: position + bytes }
+    } else if (phase === 'publish') {
+      if (state.reservation?.id !== id || (changes.length ? generation !== state.generation : generation !== state.generation + 1)) {
+        throw new Error('invalid OSS publication')
+      }
+      this.applyChanges(state, record)
+      delete state.reservation
+    } else if (phase === 'cancel') {
+      if (state.reservation?.id !== id || changes.length || generation !== state.generation) {
+        throw new Error('invalid OSS cancellation')
+      }
+      delete state.reservation
+    } else {
+      throw new Error('unknown OSS journal phase')
+    }
+    state.records.set(position, digest)
+    state.position += bytes
+    state.digest = digest
+    state.generation = generation
+  }
+
+  private applyChanges(state: Snapshot, { id, at, changes }: RecordData): void {
     const paths = new Set<string>()
     for (const { path, expected, content } of changes) {
       this.checkPath(path)
@@ -273,11 +329,12 @@ export class OssWorkspaceStore implements VersionedObjectStore {
         separator = path.lastIndexOf('/', separator - 1)
       }
     }
-    state.records.set(position, digest)
-    state.position += bytes
-    state.digest = digest
-    state.generation = generation
   }
+}
+
+function serializeRecord(record: RecordData): { body: Uint8Array; digest: string } {
+  const digest = sha256(encoder.encode(JSON.stringify(record)))
+  return { body: encoder.encode(`${JSON.stringify({ record, digest })}\n`), digest }
 }
 
 function sha256(bytes: Uint8Array): string {

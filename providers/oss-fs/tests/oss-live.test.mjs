@@ -67,7 +67,7 @@ test('a fresh OSS reader sees a reconciled commit and a new version after rewrit
   }
   const original = await new OssWorkspaceStore(lostResponse, workspace).put(key, bytes('fixture'), { expectedVersion: null })
   const reopened = new OssWorkspaceStore(second, workspace)
-  assert.equal(attempts, 1)
+  assert.equal(attempts, 2)
   const read = await reopened.get(key)
   assert.equal(read?.version, original.version)
   assert.equal(new TextDecoder().decode(read?.body), 'fixture')

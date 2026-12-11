@@ -33,4 +33,4 @@ pnpm exec vitest run --maxWorkers=2 "$fixture/tests"
 
 ## Integration status
 
-The candidate has file and journal size limits of 8 MiB and 4 MiB respectively. It checks publication by reading the authoritative record. An unresolved acknowledgement blocks writes and generation changes on that store instance. Durable tracking of unresolved operations across supervisor restarts, DSH binding in the target profile, execution projection, and gVisor deployment remain part of P0.
+The candidate has file and journal size limits of 8 MiB and 4 MiB respectively. It checks publication by reading the authoritative record. An unresolved publication leaves an authoritative reservation that blocks writes and generation changes across store instances. A trusted supervisor can append a cancellation after checking the old execution has quiesced. The target profile, execution projection, real OSS validation, and gVisor deployment remain part of P0.
