@@ -178,14 +178,12 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId }, run
             if (expectedLog) assert.match(await kubectl(['logs', name, '-c', 'command'], { signal }), expectedLog)
             if (output) {
               const logs = await node(`head -c 65537 '/var/log/pods/${ns}_${name}_${uid}/command/0.log'`, signal)
-            process.stderr.write(`P0 remote driver collected logs for ${name}: ${JSON.stringify(logs.slice(-500))}\n`)
               assert.ok(Buffer.byteLength(logs) <= 65536, 'synthetic output exceeded the probe bound')
               for (const line of logs.split('\n')) {
                 if (!line) continue
                 const frame = /^\S+ (stdout|stderr) ([FP]) (.*)$/.exec(line)
                 assert.ok(frame, 'invalid CRI log frame')
-                process.stderr.write(`P0 remote driver emit ${frame[1]} ${frame[2]} ${frame[3].length} bytes\n`)
-              output(frame[1], Buffer.from(frame[3] + (frame[2] === 'F' ? '\n' : '')))
+                output(frame[1], Buffer.from(frame[3] + (frame[2] === 'F' ? '\n' : '')))
               }
             }
             return { exitCode: facts.exitCode, signal: null }

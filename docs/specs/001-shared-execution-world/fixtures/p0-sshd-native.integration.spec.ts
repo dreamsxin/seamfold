@@ -88,6 +88,9 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
   const sshConfig = join(sshDirectory, 'config')
   const originalSshConfig = await readFile(sshConfig).catch(() => undefined)
   const originalSshConfigMode = await statFile(sshConfig).then(value => value.mode & 0o777).catch(() => undefined)
+  const knownHosts = join(sshDirectory, 'known_hosts')
+  const originalKnownHosts = await readFile(knownHosts).catch(() => undefined)
+  const originalKnownHostsMode = await statFile(knownHosts).then(value => value.mode & 0o777).catch(() => undefined)
   const sshdConfig = join(scratch, 'sshd_config')
   const passwdOverlay = join(scratch, 'passwd')
   const groupOverlay = join(scratch, 'group')
@@ -114,7 +117,7 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
     await writeFile(authorized, await readFile(`${clientKey}.pub`, 'utf8'), { mode: 0o600 })
     await mkdir(sshDirectory, { recursive: true, mode: 0o700 })
     const hostKeyParts = (await readFile(`${hostKey}.pub`, 'utf8')).trim().split(/\s+/)
-    await writeFile(join(sshDirectory, 'known_hosts'), `[127.0.0.1]:${port} ${hostKeyParts[0]} ${hostKeyParts[1]}\n`, { mode: 0o600 })
+    await writeFile(knownHosts, `[127.0.0.1]:${port} ${hostKeyParts[0]} ${hostKeyParts[1]}\n` + (originalKnownHosts?.toString('utf8') ?? ''), { mode: 0o600 })
     const temporaryHostConfig = `Host seamfold-p0-loopback\n  HostName 127.0.0.1\n  Port ${port}\n  User ${username}\n  IdentityFile ${clientKey}\n  IdentitiesOnly yes\n  IdentityAgent none\n  UserKnownHostsFile ${join(sshDirectory, 'known_hosts')}\n  StrictHostKeyChecking yes\n`;
     await writeFile(sshConfig, Buffer.concat([Buffer.from(temporaryHostConfig), originalSshConfig ?? Buffer.alloc(0)]), { mode: 0o600 })
     const systemPasswd = await readFile('/etc/passwd', 'utf8')
@@ -128,7 +131,7 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
       `AuthorizedKeysFile ${authorized}`, 'StrictModes no', 'UsePAM no',
       'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'PubkeyAuthentication yes',
       `AllowUsers ${username}`, 'AllowTcpForwarding yes', 'AllowStreamLocalForwarding local',
-      'AllowAgentForwarding no', 'X11Forwarding no', 'PermitTTY no', 'UseDNS no', 'LogLevel DEBUG3', '',
+      'AllowAgentForwarding no', 'X11Forwarding no', 'PermitTTY no', 'UseDNS no', 'LogLevel ERROR', '',
     ].join('\n'), { mode: 0o600 })
 
     const driver = join(repo, 'docs/specs/001-shared-execution-world/fixtures/p0-gvisor-driver.mjs')
@@ -163,7 +166,7 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
     sshdProcess.stdout.on('data', chunk => sshdOutput.push(Buffer.from(chunk)))
     sshdProcess.stderr.on('data', chunk => sshdOutput.push(Buffer.from(chunk)))
     await waitForLoopback(port, sshdProcess, () => Buffer.concat(sshdOutput).toString('utf8').slice(-4000))
-    const sshProbe = spawnSync('ssh', ['-F', join(sshDirectory, 'config'), '-vvv', 'seamfold-p0-loopback', 'true'], { encoding: 'utf8' })
+    const sshProbe = spawnSync('ssh', ['-F', join(sshDirectory, 'config'), 'seamfold-p0-loopback', 'true'], { encoding: 'utf8' })
     if (sshProbe.status !== 0) throw new Error(`isolated SSH authentication failed: ${sshProbe.stderr}\n${Buffer.concat(sshdOutput).toString('utf8')}`)
 
     const store = new OssWorkspaceStore(new P0HttpWorkspaceObjects(objectServer.endpoint, objectServer.token), workspace)
@@ -214,6 +217,11 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
     expect((await call('edit', { file_path: 'sample.txt', old_string: 'before', new_string: 'stale' })).error)
       .toMatchObject({ info: { code: 'FS_STALE_VERSION' } })
     expect(Buffer.from((await store.get(key))!.body).toString()).toBe('updated')
+    expect((await call('read', { file_path: 'sample.txt' })).isError).toBe(false)
+    expect((await call('edit', { file_path: 'sample.txt', old_string: 'updated', new_string: 'edited' })).isError).toBe(false)
+    const editedRead = await call('bash', { command: 'cat sample.txt', description: 'OpenSSH gVisor edited read' })
+    expect(editedRead.error, JSON.stringify(editedRead.error)).toBeUndefined()
+    expect(editedRead.value).toMatchObject({ exitCode: 0, stdout: { text: 'edited' } })
     expect((await call('bash', { command: "printf 'created' > generated.txt", description: 'OpenSSH gVisor create' })).isError).toBe(false)
     expect(JSON.stringify((await call('read', { file_path: 'generated.txt' })).content)).toContain('created')
     expect(await store.activeExecution()).toBeUndefined()
@@ -224,6 +232,25 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
       await writeFile(sshConfig, originalSshConfig, { mode: originalSshConfigMode ?? 0o600 })
       await chmod(sshConfig, originalSshConfigMode ?? 0o600)
     }
+    if (originalKnownHosts === undefined) await rm(knownHosts, { force: true })
+    else {
+      await writeFile(knownHosts, originalKnownHosts, { mode: originalKnownHostsMode ?? 0o600 })
+      await chmod(knownHosts, originalKnownHostsMode ?? 0o600)
+    }
+    try {
+      await execute('wsl.exe', ['-d', 'Ubuntu-26.04', '-u', 'root', '--', 'sh', '-c', String.raw`
+        pid_file=$1
+        expected=$2
+        if [ -f "$pid_file" ]; then
+          pid=$(cat "$pid_file")
+          case "$pid" in ''|*[!0-9]*) exit 1;; esac
+          if [ -r "/proc/$pid/cmdline" ]; then
+            command=$(tr '\000' ' ' < "/proc/$pid/cmdline")
+            case "$command" in *"$expected"*) kill -TERM "$pid";; esac
+          fi
+        fi
+      `, 'sshd-stop', sshdPid, sshd])
+    } catch {}
     if (sshdProcess) {
       await new Promise<void>(resolve => {
         const timer = setTimeout(resolve, 2_000)

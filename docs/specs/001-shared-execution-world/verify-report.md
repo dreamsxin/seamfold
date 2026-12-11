@@ -7,7 +7,7 @@
 
 ## 结论
 
-当前不能声称 P0 已完成。候选 A 的六项 DSH 原生工具动作已在真实 gVisor 上完成合成联调，工具 schema、Provider 选路、只读和子目录 cwd 均有证据。该轮存储采用内存 OSS 传输。候选 B 的 DSH helper factory 与原生 SSH provider 已有内存协议验收，OpenSSH 运行、远端 gVisor Pod 和真实 OSS 工作区仍未验收。因此 ADR-P0-001 和 ADR-P0-002 继续保持“提案，待证据验证与人工批准”，不得进入生产设计或合并。
+当前不能声称 P0 已完成。候选 A 和候选 B 的原生 DSH 前台工具目前都已有 loopback/OpenSSH 或本地 kube context 下的真实 gVisor 命令 Pod 证据；覆盖文件与 Bash 互见、工作区写入版本守卫、只读模式、子目录 cwd 与失效绑定拒绝。两条候选本轮均使用临时 HTTP 合成对象服务，不是 Alibaba OSS。跨节点生产部署、运行凭据与真实非生产 OSS 六项验收仍未完成。因此 ADR-P0-001 和 ADR-P0-002 继续保持“提案，待证据验证与人工批准”，不得进入生产设计或合并。
 
 ## 验收矩阵
 
@@ -177,7 +177,7 @@ SEAMFOLD_P0_BASH_IMAGE_ID='sha256:87b525b5dc81d946c9c098e6ebab87aa7a1680906a584c
 
 隔离 Linux DSH 源码副本应用补丁后，候选 B 集成测试真实执行上游 `SshSandboxProvider`、`SshSubprocessRuntime` 与 helper。`SshRpcPeer` 管理握手和 RPC；实际 Unix socket stream 通过上游一次性 capability 验证。注入 helper factory 中装配候选配对 Provider 与合成运行驱动。同一原生 DSH 会话依次通过 OSS `read`、远程 Bash 读取和修改、旧观察 `edit` 返回 `FS_STALE_VERSION`、Bash 创建并由 `read` 读回。锁定 checkout 上 SSH helper/subprocess/sandbox 回归 9 个文件、83 个测试通过，helper 注入集成另 1 个测试通过；SSH 包 TypeScript project-reference 构建通过。
 
-此结果只验证 POSIX SSH RPC/helper seam 与一个注入 factory 的候选合成工作区。测试进程内存对照之外，已增加一次 loopback OpenSSH → helper → 真实 gVisor 命令 Pod 的隔离测试；对象存储仍是本机临时 HTTP 合成服务，不是真实 OSS。OpenSSH 使用临时 host/client key、临时 `sshd_config` 和 namespace-local privilege-separation 文件，测试结束后清理。该轮证明了认证、helper 版本握手、Unix socket capability 流、原生 DSH `read`/`bash`/`edit`、旧版本拒绝和 Bash 创建后的 `read`。仍未证明跨节点生产部署、租户认证链或 Alibaba OSS。测试文件见 [`p0-sshd-native.integration.spec.ts`](fixtures/p0-sshd-native.integration.spec.ts)、[`p0-ssh-live-helper.ts`](fixtures/p0-ssh-live-helper.ts) 和 [`p0-ssh-workspace-objects.mjs`](fixtures/p0-ssh-workspace-objects.mjs)；最小补丁见 [`p0-dsh-ssh-helper-services.patch`](fixtures/p0-dsh-ssh-helper-services.patch)。在锁定 DSH 的**隔离副本**根目录准备依赖源，应用补丁并按以下命令复跑；不要修改原始 DSH checkout：
+此结果超出进程内 RPC 对照：本地临时 OpenSSH 客户端真实连接独立 `sshd`，启动锁定 DSH SSH helper；helper 经注入工厂使用候选的 sandbox/subprocess，实际在 Docker Desktop gVisor 命令 Pod 执行。临时 `sshd` 限定 loopback，采用独立 host/client key 和可信 host key，不安装/启用系统 SSH 服务，退出前恢复原 SSH 配置及 known-hosts 文件。对象存储仍由同一 WSL 测试进程内随机 bearer token 保护的 HTTP 合成服务提供，**不是 Alibaba OSS**。测试覆盖 SSH 身份/版本握手、RPC、Unix socket capability stream、原生 DSH `read`、`write`、`edit` 与 `bash`、`FS_STALE_VERSION` 及 Bash 新建文件回读。测试后删除命名空间、临时用户 key/config、节点 observer 和临时 sshd。它证明候选 B 的隔离开发链路，仍不证明生产 SSH 身份管理、跨节点部署或真实 OSS。夹具见 [`p0-sshd-native.integration.spec.ts`](fixtures/p0-sshd-native.integration.spec.ts)、[`p0-ssh-live-helper.ts`](fixtures/p0-ssh-live-helper.ts) 及 [`p0-ssh-workspace-objects.mjs`](fixtures/p0-ssh-workspace-objects.mjs)；helper 注入补丁见 [`p0-dsh-ssh-helper-services.patch`](fixtures/p0-dsh-ssh-helper-services.patch)。在锁定 DSH 的**隔离副本**根目录准备依赖源，应用补丁并按以下命令复跑；不要修改原始 DSH checkout：
 
 ```bash
 mkdir -p providers/oss-fs/src providers/oss-fs/tests packages/ssh/ssh/tests/seamfold-p0
@@ -200,17 +200,44 @@ pnpm exec vitest run --maxWorkers=2 \
 
 ## 候选 B loopback OpenSSH 与真实 gVisor 联调
 
-- 使用临时 `openssh-server` 包、独立 loopback 端口、临时 host/client key、临时 `sshd_config` 和临时 `authorized_keys`。不启用系统级 SSH 服务，不写入生产用户配置；测试为 privilege separation 提供 namespace-local 的 `/etc/passwd`、`/etc/group` 和 `/run/sshd`。
-- helper 由 OpenSSH 的 `node-script` 命令启动，使用锁定 DSH 版本和 helper factory 注入补丁。helper 通过本地服务工厂装配候选的 `ctx.sandbox`/`ctx.subprocess`，然后由 `SshConnection` 以既有 RPC 和 Unix socket capability 流连接。
-- 原生 DSH 依次执行 `write`、Bash 读、Bash 更新、旧观察 `edit`、Bash 创建和原生 `read`。Bash 命令在真实 `gvisor` RuntimeClass Pod 中执行，Pod 终止和投影采集由候选主管确认。对象存储为同一 WSL 进程内的临时 HTTP 合成服务，访问使用随机 bearer token，资源结束时关闭。
-- 实测通过：loopback OpenSSH、helper 握手、真实 gVisor Pod、工作区投影、`FS_STALE_VERSION` 和退出清理。未使用真实 OSS credentials，不能将本轮标记为正式 P0 的 OSS 验收。
+- 已使用用户态解包的临时 `openssh-server`，未执行系统级安装或启用服务。`sshd` 仅绑定 loopback 动态端口，使用独立 host/client Ed25519 key 和密钥校验 host key。用独立 mount namespace 临时挂载 OpenSSH session 二进制和 privilege-separation 所需账号/运行目录，不改系统 `/etc/passwd`、`/etc/group` 或 `/run/sshd`。
+- `SshConnection` 经真实 OpenSSH 启动锁定 DSH 的 node-script helper。helper 装配候选配对 Provider 与主管，然后通过既有 RPC 和已认证 Unix socket stream 将原生 DSH subprocess 请求路由到真实 gVisor Pod。
+- 同一 DSH 会话验证 `write → Bash read`、`Bash update → stale edit`、成功 `edit → Bash read`、`Bash create → read`。旧观察的 `edit` 返回 `FS_STALE_VERSION`，已确认内容未丢失。命令退出和投影发布均由主管处理。
+- 临时对象服务仅在 WSL loopback 提供随机 bearer-token HTTP API，支持本轮日志所需的条件追加；命令 Pod 使用默认拒绝 NetworkPolicy，不持有 token 或云凭据。对象存储不是 Alibaba OSS。本轮通过 OpenSSH、helper、原生 DSH、真实 gVisor 执行和临时提交服务端到端对照，但仍不能替代 `TASK-004`/`TASK-010` 的非生产 OSS 正式验收。
 
-复现所需环境变量包括 `SEAMFOLD_P0_SSHD`、`SEAMFOLD_P0_SSHD_ROOT`、`SEAMFOLD_P0_SSHD_LIBRARY`、`SEAMFOLD_P0_NODE`、`SEAMFOLD_P0_TSX_LOADER`、`SEAMFOLD_P0_OBSERVER_WIN`、`SEAMFOLD_P0_BASH_IMAGE_ID` 和 `SEAMFOLD_REPO`。在 WSL Ubuntu 的锁定 DSH checkout 中复制 `providers/oss-fs` 源、补丁和 fixtures 后运行：
+### loopback OpenSSH / gVisor 复现
+
+先按[候选 A 原生工具复现步骤](#原生-dsh-与真实-gvisor-联调)准备锁定 DSH checkout、Node、Bash image 和 observer，再解包隔离的 OpenSSH server（不执行 dpkg install，不注册系统 service）：
+
+**复现步骤补充（锁定 Node `v24.22.3`）：**
 
 ```bash
-pnpm exec vitest run --maxWorkers=1 \
-  packages/ssh/ssh/tests/seamfold-p0/p0-sshd-native.integration.spec.ts
+packages=$(mktemp -d "$HOME/p0-openssh-packages.XXXXXX")
+cd "$packages"
+apt-get download openssh-server libwrap0
+for package in ./*.deb; do dpkg-deb -x "$package" extracted; done
+export SEAMFOLD_P0_SSHD="$packages/extracted/usr/sbin/sshd"
+export SEAMFOLD_P0_SSHD_ROOT="$packages/extracted"
+export SEAMFOLD_P0_SSHD_LIBRARY="$packages/extracted/usr/lib/x86_64-linux-gnu"
+export SEAMFOLD_P0_NODE="$NODE_BINARY_24_22_3"
+export SEAMFOLD_P0_TSX_LOADER="$(cd "$DSH_REPO" && "$NODE_BINARY_24_22_3" -p "require.resolve('tsx/esm')")"
+export SEAMFOLD_P0_OBSERVER_WIN='D:/seamfold-p0-driver-20261211/observer'
+export SEAMFOLD_P0_BASH_IMAGE_ID='sha256:87b525b5dc81d946c9c098e6ebab87aa7a1680906a584c5a84e3d591ec37273f'
+export SEAMFOLD_REPO='/mnt/d/work/seamfold'
+# Run from the isolated, patched DSH checkout root.
+mkdir -p packages/ssh/ssh/tests/seamfold-p0 providers/oss-fs/src providers/oss-fs/tests
+cp "$SEAMFOLD_REPO"/providers/oss-fs/src/*.ts providers/oss-fs/src/
+cp "$SEAMFOLD_REPO"/providers/oss-fs/tests/memory-objects.ts providers/oss-fs/tests/
+cp "$SEAMFOLD_REPO"/docs/specs/001-shared-execution-world/fixtures/p0-sshd-native.integration.spec.ts packages/ssh/ssh/tests/seamfold-p0/
+cp "$SEAMFOLD_REPO"/docs/specs/001-shared-execution-world/fixtures/{p0-ssh-live-helper.ts,p0-ssh-workspace-objects.mjs,p0-gvisor-driver.mjs} packages/ssh/ssh/tests/seamfold-p0/
+cp "$SEAMFOLD_REPO"/docs/specs/001-shared-execution-world/fixtures/p0-dsh-ssh-helper-services.patch packages/ssh/ssh/tests/seamfold-p0/
+patch -p1 < "$SEAMFOLD_REPO/docs/specs/001-shared-execution-world/fixtures/p0-dsh-ssh-helper-services.patch"
+sed -i 's#../../../../providers/oss-fs#../../../../../providers/oss-fs#g' packages/ssh/ssh/tests/seamfold-p0/p0-sshd-native.integration.spec.ts
+pnpm exec tsc -b packages/ssh/ssh/tsconfig.json --pretty false
+pnpm exec vitest run --maxWorkers=1 packages/ssh/ssh/tests/seamfold-p0/p0-sshd-native.integration.spec.ts
 ```
+
+测试会创建独立 SSH key/config，只绑定动态 loopback 端口，身份文件和 OpenSSH privilege-separation 挂载均临时化；不接入外部 SSH host alias、agent 或生产密钥。测试临时修改本机 `~/.ssh/config` 与 `known_hosts`：保留原内容及权限，注入只指向临时 loopback host 的独立 key/host key，测试退出后恢复原文件。若 runner 退出不确定，核对测试输出中的清理状态、OpenSSH 进程和 Docker Desktop Kubernetes namespace 后再继续。
 
 ## Linux 基线复现
 

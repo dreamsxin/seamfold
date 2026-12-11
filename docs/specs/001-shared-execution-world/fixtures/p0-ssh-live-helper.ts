@@ -17,7 +17,6 @@ const supervisor = new WorkspaceExecutionSupervisor(store, 30_000)
 
 await withDockerDesktopProbe(configuration.observer, { image: configuration.image, imageId: configuration.imageId }, async ({ create }) => {
   const createServices = async () => {
-    if (process.env.SEAMFOLD_P0_TRACE) process.stderr.write('p0-ssh helper services factory\n')
     const ctx = new Context()
     const fibers = [await ctx.plugin(SessionProjectionRegistry)]
     fibers.push(await ctx.plugin(ctx => {
@@ -36,10 +35,8 @@ await withDockerDesktopProbe(configuration.observer, { image: configuration.imag
       pathFor: (workspace, relativePath) => workspace === configuration.workspace
         ? `/workspace${relativePath ? `/${relativePath}` : ''}` : undefined,
       generation: () => configuration.generation,
-      create: (call, projection, executionId, output) => {
-        if (process.env.SEAMFOLD_P0_TRACE) process.stderr.write(`p0-ssh driver allocated ${call.argv[2]}\n`)
-        return create(`ssh-${executionId.slice(0, 8)}`, call, projection, { output })
-      },
+      create: (call, projection, executionId, output) =>
+        create(`ssh-${executionId.slice(0, 8)}`, call, projection, { output }),
     })
     fibers.push(await ctx.plugin(pair.ProjectedSandboxProvider))
     fibers.push(await ctx.plugin(pair.ProjectedSubprocessRuntime))
