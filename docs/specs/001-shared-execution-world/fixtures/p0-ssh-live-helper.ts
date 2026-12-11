@@ -40,15 +40,38 @@ await withDockerDesktopProbe(configuration.observer, { image: configuration.imag
       generation: () => configuration.generation,
       create: (call, projection, executionId, output) => {
         void trace(call.mode, call.generation)
-        const driver = create(`ssh-${executionId.slice(0, 8)}`, call, projection, { output })
+        const marker = configuration.disconnectMarker
+        const runningMarker = marker && call.argv[2] === marker.command
+          ? { text: marker.text, observed: () => trace('disconnect-running', executionId) }
+          : undefined
+        const driver = create(`ssh-${executionId.slice(0, 8)}`, call, projection, { output, runningMarker })
         void trace('driver-made', call.cwd, call.stdin === undefined ? 'no-stdin' : `stdin-${call.stdin.length}`)
         return {
           ...driver,
           prepare: async signal => { await trace('prepare', call.mode); return driver.prepare(signal) },
           execute: async signal => { await trace('execute', call.mode, call.cwd, JSON.stringify(call.argv)); return driver.execute(signal) },
-          stopAndConfirm: async signal => { await trace('stop'); try { return await driver.stopAndConfirm(signal) } catch (error) { await trace('stop-error', error?.stack ?? String(error)); throw error } },
+          stopAndConfirm: async signal => {
+            await trace('stop')
+            try {
+              const confirmed = await driver.stopAndConfirm(signal)
+              if (confirmed && runningMarker) await trace('disconnect-stopped', executionId)
+              return confirmed
+            } catch (error) {
+              await trace('stop-error', error?.stack ?? String(error))
+              throw error
+            }
+          },
           capture: async signal => { await trace('capture'); try { return await driver.capture(signal) } catch (error) { await trace('capture-error', error?.stack ?? String(error)); throw error } },
-          dispose: async signal => { await trace('dispose'); try { return await driver.dispose(signal) } catch (error) { await trace('dispose-error', error?.stack ?? String(error)); throw error } },
+          dispose: async signal => {
+            await trace('dispose')
+            try {
+              await driver.dispose(signal)
+              if (runningMarker) await trace('disconnect-disposed', executionId)
+            } catch (error) {
+              await trace('dispose-error', error?.stack ?? String(error))
+              throw error
+            }
+          },
         }
       },
     })

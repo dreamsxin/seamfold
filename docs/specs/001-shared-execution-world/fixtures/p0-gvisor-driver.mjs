@@ -107,7 +107,7 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId, works
     return id
   }
 
-  function create(name, call, projection, { cancellation, output, expectedLog } = {}) {
+  function create(name, call, projection, { cancellation, output, expectedLog, runningMarker } = {}) {
     let uid
     let id
     let keeper
@@ -170,6 +170,7 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId, works
         return capture(signal)
       },
       async execute(signal) {
+        let markerObserved = false
         await node(`${observer} release-start-gate '${uid}'`, signal)
       if (process.env.SEAMFOLD_P0_TRACE) process.stderr.write(`p0-ssh pod released ${name} ${uid} ${id}\n`)
         for (;;) {
@@ -191,9 +192,13 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId, works
             return { exitCode: facts.exitCode, signal: null }
           }
           assert.equal(facts.state, 'CONTAINER_RUNNING')
-          if (cancellation) {
+          if (cancellation || (runningMarker && !markerObserved)) {
             const log = await kubectl(['logs', name, '-c', 'command'], { signal })
-            if (log.includes('cancellation-write-complete')) {
+            if (runningMarker && !markerObserved && log.includes(runningMarker.text)) {
+              markerObserved = true
+              await runningMarker.observed()
+            }
+            if (cancellation && log.includes('cancellation-write-complete')) {
               cancellation.abort(new Error('synthetic user cancellation'))
               signal.throwIfAborted()
             }

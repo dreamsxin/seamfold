@@ -17,9 +17,9 @@ export function createNativeEvidence(metadata) {
     file(stage, path, object) {
       files.push({ stage, path, version: object.version, sha256: sha256(object.body) })
     },
-    report(schema, mapping, executions) {
+    report(schema, mapping, executions, disconnect) {
       console.log(`P0 native evidence: ${JSON.stringify({
-        ...metadata, schemaSha256: sha256(schema), mapping, executions, calls, files,
+        ...metadata, schemaSha256: sha256(schema), mapping, executions, disconnect, calls, files,
       })}`)
     },
   }

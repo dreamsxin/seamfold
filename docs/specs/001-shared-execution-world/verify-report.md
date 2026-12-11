@@ -124,7 +124,7 @@ go build -trimpath -buildvcs=false -o "$buildDir\observer" "$fixture/p0-volume-o
 node "$fixture/p0-gvisor-supervisor.live.mjs" "$buildDir\observer"
 ```
 
-四个对照使用内存 OSS 传输、固定命令和本机节点访问。独立命名空间的测试资源及节点上的临时采集器已清理。同一节点驱动已用于 [DSH 原生工具联调](#原生-dsh-与真实-gvisor-联调)。POSIX SSH helper 仍待接入。持久 OSS、候选实际出站许可和集群部署凭据均需要在后续候选验收中单独验证。
+四个对照使用内存 OSS 传输、固定命令和本机节点访问。2026-12-12 新增运行中标记观察后，原有非零退出、只读拒绝、取消及无效投影用例均复跑通过。独立命名空间的测试资源及节点上的临时采集器已清理。同一节点驱动已用于 [DSH 原生工具联调](#原生-dsh-与真实-gvisor-联调)和[候选 B SSH 传输中断对照](#候选-b-ssh-传输中断对照)。持久 OSS、候选实际出站许可和集群部署凭据均需要在后续候选验收中单独验证。
 
 ## 候选 A 原生 DSH 调用链
 
@@ -250,6 +250,12 @@ pnpm exec vitest run --maxWorkers=1 packages/ssh/ssh/tests/seamfold-p0/p0-sshd-n
 
 候选 B 的 stale edit 保留待替换文本，并由原生 `read` 建立旧观察。两套夹具均记录 `FS_STALE_VERSION`，确认 Bash 发布的新版本保留。失效绑定对照各有一次正常运行和零次拒绝后启动，拒绝返回 `FS_PERMISSION_DENIED` 并保留已提交的工作目录。此前失败及超时运行的遗留命名空间和节点观察器均已核对清理。
 
+## 候选 B SSH 传输中断对照
+
+2026-12-12 按[中断对照设计](design.md#ssh-传输中断对照)复跑回环 OpenSSH 原生夹具。测试确认 gVisor 命令已写入合成标记且持有执行占用后，中断本次测试的 OpenSSH 客户端。`SubprocessHandle.done`、客户端 `waitForExit` 和原生 Bash 分别报告失败。客户端的结果为未知，清理为未确认。
+
+helper 在客户端断开后通过同一 Pod UID 的 CRI 终止、containerd 任务移除和 `runsc` 状态消失确认命令停止。按相同执行 ID 校验节点确认、Pod 删除及占用释放。工作区仅发布一次已确认的合成写入，客户端 `spawn` 和 helper 实际执行均只发生一次。该次 Vitest 通过，记录 14 次原生工具调用和 7 次实际执行，日志含 `disconnect` 证据对象。已核对临时测试命名空间清理。本次使用回环合成对象后端。真实 OSS 和目标部署身份仍按各自门禁验收。
+
 ## 工作目录恢复的调用策略
 
 锁定的 DSH Bash 工具先取得本次调用的 sandbox policy，再调用 `workingDirectory.ensure`。在撤销绑定的探针中，`processPath` 返回 `FS_PERMISSION_DENIED`，会话保留原先的子目录。恢复绑定后直接再次调用 `bash`，目录恢复逻辑可选回根目录，但该次调用携带的策略仍以消失的子目录为根。在候选 B 的原生回环集成里，配对 Provider 以 `SANDBOX_UNAVAILABLE` 拒绝这种不一致。生产装配评审须明确这一恢复行为；沿用 [ADR-P0-002 的失败关闭约束](../../adr/ADR-P0-002-sandbox-execution-boundary.md)。
@@ -270,7 +276,7 @@ SEAMFOLD_P0_LIVE_OSS=1 pnpm exec vitest run --maxWorkers=1 \
   packages/ssh/ssh/tests/seamfold-p0/p0-sshd-native.integration.spec.ts
 ```
 
-保留两条 `P0 native evidence:` JSON 记录及 Vitest 退出状态。记录包含候选、实际存储后端、工作区前缀、会话、镜像和 schema 摘要、工具调用 ID、UTC 时间、错误码、进程退出码、文件版本与摘要，以及路径恢复对照。记录只包含固定探针的证据字段。验收归档还须关联本轮 DSH 构建及 profile、实际 Provider 选路和独立的清理回执。
+保留两条 `P0 native evidence:` JSON 记录及 Vitest 退出状态。记录包含候选、实际存储后端、工作区前缀、会话、镜像和 schema 摘要、工具调用 ID、UTC 时间、错误码、进程退出码、文件版本与摘要，以及路径恢复对照。B 另附断连的客户端结果、清理确认和重放结果。记录只包含固定探针的证据字段。验收归档还须关联本轮 DSH 构建及 profile、实际 Provider 选路和独立的清理回执。
 
 此前本机的 OSS 配置不足，真实数据面未运行。候选本机试验不能代替生产部署和身份边界核验。
 

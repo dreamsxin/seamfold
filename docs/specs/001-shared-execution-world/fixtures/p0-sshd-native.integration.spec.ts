@@ -4,13 +4,14 @@ import { mkdtemp, readFile, rm, writeFile, chmod, mkdir, stat as statFile } from
 import { createServer, createConnection } from 'node:net'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
-import { spawn, spawnSync } from 'node:child_process'
+import { ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { SubprocessHandle } from '@deepseek-ai/dsh-subprocess'
 import { SshConnection } from '@deepseek-ai/dsh-ssh'
 import SshSandboxProvider from '@deepseek-ai/dsh-sandbox-ssh'
 import SshSubprocessRuntime from '@deepseek-ai/dsh-subprocess-ssh'
@@ -148,9 +149,14 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
     ].join('\n'), { mode: 0o600 })
 
     const driver = join(repo, 'docs/specs/001-shared-execution-world/fixtures/p0-gvisor-driver.mjs')
+    const disconnectMarker = {
+      command: "printf 'attempt\\n' >> disconnect.txt; printf 'disconnect-probe-running\\n'; exec sleep 115",
+      text: 'disconnect-probe-running',
+    }
     const config = {
       endpoint: objectServer.endpoint, token: objectServer.token, workspace, generation: 1,
       observer, driver, imageId, image: 'seamfold-p0-bash-probe:20261211', traceFile: helperModes, workspaceRoot,
+      disconnectMarker,
     }
     await writeFile(nodeConfig, JSON.stringify(config), { mode: 0o600 })
     const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
@@ -296,7 +302,50 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
     expect(await readFile(helperModes, 'utf8')).toBe(beforeDenied)
     expect(await store.get(marker)).toBeUndefined()
     expect(await store.activeExecution()).toBeUndefined()
-    evidence.report(schema, { rejectedStarts: 0, controlStarts: 1, cwdAfterRejection: nested }, executions(beforeDenied))
+    spawnSpy.mockRestore()
+    active = true
+    await client.workingDirectory.set(agent, workspaceRoot)
+
+    const disconnectKey = `${workspace}/disconnect.txt`
+    expect(await store.get(disconnectKey)).toBeUndefined()
+    const disconnectSpawn = vi.spyOn(client.subprocess, 'spawn')
+    const interrupted = call('bash', { command: disconnectMarker.command, description: 'Disconnect the synthetic SSH execution' })
+    let handle: SubprocessHandle | undefined
+    let executionId: string | undefined
+    await vi.waitFor(async () => {
+      handle = disconnectSpawn.mock.results[0]?.value as SubprocessHandle | undefined
+      const claim = await store.activeExecution()
+      expect(handle).toBeDefined()
+      expect(claim?.generation).toBe(1)
+      executionId = claim!.executionId
+      expect(await readFile(helperModes, 'utf8')).toContain(`disconnect-running ${executionId}\n`)
+    }, { timeout: 100_000, interval: 500 })
+    const sshChild = Reflect.get(client.ssh, 'child')
+    expect(sshChild).toBeInstanceOf(ChildProcess)
+    expect(sshChild.spawnfile).toBe('ssh')
+    expect(sshChild.exitCode).toBeNull()
+    const handleFailure = expect(handle!.done).rejects.toThrow(/SSH helper disconnected|outcome is unknown/i)
+    expect(sshChild.kill('SIGKILL')).toBe(true)
+    await handleFailure
+    await expect(handle!.waitForExit()).rejects.toThrow(/SSH|disconnect|closed/i)
+    const unknown = await interrupted
+    expect(unknown.isError).toBe(true)
+    expect(unknown.error?.message).toMatch(/disconnect|closed|SSH/i)
+    await vi.waitFor(async () => {
+      const trace = await readFile(helperModes, 'utf8')
+      expect(trace).toContain(`disconnect-stopped ${executionId}\n`)
+      expect(trace).toContain(`disconnect-disposed ${executionId}\n`)
+      expect(await store.activeExecution()).toBeUndefined()
+    }, { timeout: 85_000, interval: 500 })
+    const afterDisconnect = await readFile(helperModes, 'utf8')
+    expect(executions(afterDisconnect)).toBe(executions(beforeDenied) + 1)
+    expect(disconnectSpawn).toHaveBeenCalledTimes(1)
+    const published = (await store.get(disconnectKey))!
+    expect(Buffer.from(published.body).toString()).toBe('attempt\n')
+    evidence.file('ssh-disconnect-publication', 'disconnect.txt', published)
+    evidence.report(schema, { rejectedStarts: 0, controlStarts: 1, cwdAfterRejection: nested }, executions(afterDisconnect), {
+      executionId, clientOutcome: 'unknown', clientCleanup: 'unconfirmed', helperCleanup: 'confirmed', replayed: false,
+    })
   } finally {
     await client?.fiber.dispose()
     if (originalSshConfig === undefined) await rm(sshConfig, { force: true })
