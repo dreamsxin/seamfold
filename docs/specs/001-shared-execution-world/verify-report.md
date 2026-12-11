@@ -7,7 +7,7 @@
 
 ## 结论
 
-当前不能声称 P0 已完成。现有证据覆盖 DSH 源码勘察、Linux 上游基线、本地原生工具探针和文档质量检查。六项 AC 仍待在同一个 DSH 原生会话、真实 OSS 工作区及目标沙箱环境中运行。因此 ADR-P0-001 和 ADR-P0-002 继续保持“提案，待证据验证与人工批准”，不得进入生产设计或合并。
+当前不能声称 P0 已完成。现有证据覆盖 DSH 源码勘察、Linux 上游基线、本地原生工具探针、Kubernetes gVisor 运行时预检和文档质量检查。六项 AC 仍待在同一个 DSH 原生会话、真实 OSS 工作区及目标沙箱环境中运行。因此 ADR-P0-001 和 ADR-P0-002 继续保持“提案，待证据验证与人工批准”，不得进入生产设计或合并。
 
 ## 验收矩阵
 
@@ -29,7 +29,16 @@
 - DSH `fs-observation-policy` 单文件测试：`24/24` 通过（Node `v24.22.3`）。
 - DSH Windows 目标套件：SSH 文件 Provider 的路径/字节写测试出现 6 个平台相关失败；Bash 环境套件因 `@deepseek-ai/dsh-environment` 构建入口不可解析未运行。不能将此结果作为 P0 验收通过。
 - DSH 增补 Linux 上游基线：使用同一锁定版本运行 `pnpm exec vitest run --maxWorkers=3 packages/sandbox/sandbox-local/tests packages/sandbox/sandbox-policy/tests packages/shell/bash-sandbox/tests`，9 个文件、164 个测试通过。目标 Pod 的 runner 和策略仍待 `TASK-003` 验证。
-- Kubernetes：当前上下文 `docker-desktop` 可连接，节点 Ready，但 `kubectl get runtimeclass` 为空。不能提供 gVisor 证据。
+- Kubernetes：[gVisor 运行时预检](#docker-desktop-gvisor-预检)通过。
+
+## Docker Desktop gVisor 预检
+
+- 2026-12-11 在 `docker-desktop` 的 `desktop-control-plane`（Kubernetes `v1.36.1`、containerd `v2.3.1`）安装经 SHA-512 校验的 gVisor `release-20261207.2`。`RuntimeClass/gvisor` 使用 `runsc`，节点默认运行时保留 `runc`。
+- 一次性非特权 Pod `default/seamfold-gvisor-smoke-20261211` 使用 `runtimeClassName: gvisor`，禁用服务账号令牌挂载。Pod Ready，`uname` 返回 `4.19.0-gvisor`。节点 `crictl inspectp` 返回 `SANDBOX_READY`、`runtimeHandler: runsc` 和 `runtimeType: io.containerd.runsc.v1`，进程列表中的 `containerd-shim-runsc-v1` 使用相同 sandbox ID。
+- API `/readyz` 返回 `ok`，节点 Ready，系统 Pod 全部 Running。探针 Pod 和对应 shim 已退出，保留 `RuntimeClass/gvisor`。
+- 配置位于当前 kind 节点内，Docker Desktop 重建节点后须重新安装并复跑探针。原始配置备份在节点内的 `/etc/containerd/config.toml.seamfold-pre-gvisor-20261207.2`。需要回退时先排空使用该 handler 的 Pod，再恢复备份并重启该节点的 containerd，最后验证节点健康。
+
+`TASK-003` 仍待验证候选 namespace 的配额和网络策略、未就绪绑定的拒绝路径，以及 A/B 执行端的 DSH runner、策略正负对照和失败关闭。
 
 ## OSS 候选存储实现进度
 
@@ -72,7 +81,7 @@ pnpm exec vitest run packages/shell/tool-bash/tests/seamfold-p0-local-probe.spec
 ## 阻塞与解锁条件
 
 1. 候选计划、设计及任务已由受用户授权的项目经理批准。按计划实现候选、运行本地契约测试。
-2. 确认目标测试集群的 gVisor `RuntimeClass`，以及非生产 OSS 工作区、受限凭证引用和清理范围。
+2. 在已通过运行时预检的测试集群完成 `TASK-003` 的候选隔离和 DSH 单次调用策略验证。另需确认非生产 OSS 工作区、受限凭证引用和清理范围。
 3. 装配两个保留 OSS `ctx.fs` 的候选，用同一 DSH 基线验证六项 AC、每次调用策略、旧写者与进程清理、故障语义和实际选路。
 4. 基于候选证据审议两份 ADR。生产设计和任务获批后，实现生产组合并重新完成 P0 原生验收。
 

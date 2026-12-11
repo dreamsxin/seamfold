@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | `TASK-001` | 核对锁定 DSH 源码中的 Cordis profile、工具调用链、Provider seam、测试入口和 AC-004/005 未决点。**负责人：Backend Agent；复核：PM。** | 无 | 记录文件路径、调用链、已知事实与未知项；不修改 DSH 上游仓库。 | 完成（只读勘察） |
 | `TASK-002` | 建立受支持的本地验证工具链并复跑 DSH 相关契约测试。**负责人：QA Agent。** | `TASK-001` | 在独立 WSL Ubuntu 源码副本中以 Linux Node `v24.22.3`、pnpm `11.28.5` 构建宿主原生模块并复跑。限制 Vitest 并行度后的完整一轮为 47 个测试文件、1,017 个用例通过。[复现命令和初跑差异](verify-report.md#linux-基线复现)。 | 完成（上游基线） |
-| `TASK-003` | 选定或准备隔离 gVisor 集群，核实 `RuntimeClass`、可调度节点、网络策略和 namespace 配额。**负责人：Platform/DevOps。** | 任务审批；目标环境授权 | 记录 `RuntimeClass` 和节点实际运行时。在目标 Pod 分别确认 A/B 的 runner、完整强制、正负对照及失败关闭，见 [gVisor 内的 DSH 单次调用策略](design.md#gvisor-内的-dsh-单次调用策略)。 | 阻塞：当前 Docker Desktop 无 RuntimeClass；`kubectl get runtimeclass` 为空 |
+| `TASK-003` | 选定或准备隔离 gVisor 集群，核实 `RuntimeClass`、可调度节点、网络策略和 namespace 配额。**负责人：Platform/DevOps。** | 任务审批；目标环境授权 | 记录 `RuntimeClass` 和节点实际运行时。在目标 Pod 分别确认 A/B 的 runner、完整强制、正负对照及失败关闭，见 [gVisor 内的 DSH 单次调用策略](design.md#gvisor-内的-dsh-单次调用策略)。 | 进行中：[运行时探针通过](verify-report.md#docker-desktop-gvisor-预检)。待验证候选 namespace 配额、网络策略、未就绪绑定拒绝及 A/B 的 DSH 单次调用策略 |
 | `TASK-004` | 提供非生产 OSS 测试租户/凭证引用、独立 bucket/prefix 和可清理策略。**负责人：Platform/Storage。** | 任务审批；目标环境授权 | 凭证引用可用但值不进入报告；确认 A/B 使用隔离前缀和相同 OSS 一致性域。 | 阻塞：未确认测试资源/凭证 |
 | `TASK-005` | 准备共同 DSH profile、基线 schema 采集和原生工具调用脚本，固定 AC-004/005 的触发步骤与断言。**负责人：Backend Agent。** | `TASK-001`、支持的 Node/pnpm | 记录基线 Cordis profile、工具 schema、守卫来源和工作目录恢复入口。候选实际快照、OSS 版本传播及映射故障证据由 `TASK-008` 产出。 | 完成（公共能力配置、schema 快照和本地探针已归档，候选运行由 `TASK-008` 验证） |
 | `TASK-010` | 确认 A/B 共用的 OSS 提交机制。**负责人：Backend Agent 与 Platform/Storage。** | 实验设计及任务审批；`TASK-004` | 在同一个实际 OSS 后端证明同位置追加竞争只有一次提交，重建仍能读到最新确认结果，重复内容发布改变文件版本，响应丢失按原位置和操作 ID 核对。按 [提交与执行世代的判定](design.md#提交与执行世代的判定) 记录位置竞争、世代推进、应答缺失和重建证据。此任务可与 `TASK-003` 的集群预检并行。 | 已实现追加记录与 OSS 客户端适配，7 项本地契约通过，含跨服务重建后仍阻断未决提交。真实 OSS 与执行主管接替待验证 |
@@ -17,11 +17,11 @@
 
 ## 当前验证报告
 
-P0 目前**未完成、未通过 `/sdd-verify`，不能批准 ADR 或生产合并**。目前已验证 Linux 上游基线与本地原生调用路径。六项端到端 AC 均等待候选实测，目标 gVisor `RuntimeClass`、非生产 OSS 工作区与实际 Provider 组合仍待落实。
+P0 目前**未完成、未通过 `/sdd-verify`，不能批准 ADR 或生产合并**。目前已验证 Linux 上游基线与本地原生调用路径。本地 gVisor 运行时已通过探针。六项端到端 AC 均等待实际 Provider 组合和非生产 OSS 工作区上的候选实测。
 
 ## 已完成的启动工作
 
 - P0 DSH 源码基线确认：`D:\work\deepseek-harness` HEAD 为 `da0d9842537f4ce472691d53ad9467eaa5a0b0a8`，工作区干净。
 - 只读源码勘察定位 Cordis 装配、`dsh-fs-observation-policy`、`processPath`、SSH seams 与测试入口；细节见 [DSH 兼容性参考](../../reference/dsh-compatibility.md) 和 [candidate spike design](design.md)。
-- 目标为本地 Kubernetes 的 `docker-desktop`；当前 `kubectl get runtimeclass` 无资源。没有因此创建/修改任何集群资源。
+- 本地 `docker-desktop` 已启用 `gvisor`（handler `runsc`）。探针 Pod Ready，节点 CRI 元数据及同一 sandbox ID 的 shim 进程均确认使用 gVisor。探针已清理。
 - 受支持的 Linux 基线已复跑。使用本地 Provider 的原生工具探针确认 `AC-004` 的旧观察冲突链路及 `AC-005` 的启动前映射错误入口。两个候选仍须在 OSS 和 gVisor 组合上验收。

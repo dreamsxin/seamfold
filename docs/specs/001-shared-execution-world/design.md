@@ -57,7 +57,7 @@
 ## 3. 隔离与安全控制
 
 - 在经批准的测试 Kubernetes 集群使用独立 namespace、每候选独立工作区前缀和非生产凭证。每个资源附 run ID 标签；预先定义命名空间配额、网络出站范围、保留期限和清理步骤。
-- 使用 gVisor `RuntimeClass`。启动前验证 RuntimeClass 存在、节点可调度和策略确实生效。当前 `docker-desktop` 集群无 `RuntimeClass`，因此只能用于非隔离的工具链准备，不能承载目标沙箱结论。
+- 使用 gVisor `RuntimeClass`。启动前验证 RuntimeClass 存在、节点可调度和策略确实生效。`docker-desktop` 已通过 `gvisor` 的运行时探针。启动候选探针前须核对命名空间配额和网络策略。进入 OSS 端到端实验前须验证 DSH 单次调用的完整强制与失败关闭。见[运行时预检记录](verify-report.md#docker-desktop-gvisor-预检)。
 - Secret 只通过 Secret Manager/Kubernetes Secret 引用注入；禁止写入 Git、命令行参数、日志和报告。报告仅记录凭证引用、对象摘要和脱敏错误。
 - 不连接生产 bucket、生产数据库或生产控制面。任何越权写入、宿主机回退、跨候选/租户读写、无法界定清理范围或结果不确定时立即停止该候选并保留证据。
 
