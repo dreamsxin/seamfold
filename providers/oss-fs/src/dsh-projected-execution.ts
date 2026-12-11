@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer'
+import { PassThrough, type Readable } from 'node:stream'
 import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -22,6 +23,7 @@ export interface ProjectedBashCall {
   readonly generation: number
   readonly env: Readonly<Record<string, string>>
   readonly stdin: string | undefined
+  readonly input?: Readable
   readonly graceMs: number
 }
 
@@ -69,7 +71,7 @@ export function createProjectedDshProviders(scope: ProjectedDshAssembly): {
       signal?.throwIfAborted()
       const generation = scope.generation()
       if (generation === undefined || !Number.isSafeInteger(generation) || generation < 1 || !bindingReady(root, generation)
-        || policy.workspaceRoot !== root || policy.sessionId !== sessionId || policy.additionalWritableRoots?.length
+        || policy.workspaceRoot !== root || (sessionId !== undefined && policy.sessionId !== sessionId) || policy.additionalWritableRoots?.length
         || (policy.mode !== 'read-only' && policy.mode !== 'workspace-write')
         || argv.length !== 3 || argv[0] !== 'bash' || argv[1] !== '-c' || argv[2]?.includes('\0')) {
         throw new SandboxUnavailableError(policy.mode, 'unsupported or unavailable projected execution binding')
@@ -125,29 +127,45 @@ export function createProjectedDshProviders(scope: ProjectedDshAssembly): {
         throw new SandboxUnavailableError(prepared?.mode ?? 'read-only', 'missing, consumed or stale confinement record')
       }
       const { stdin, stdout, stderr, control } = spec.stdio
-      if (stdin === 'pipe' || typeof stdout !== 'object' || typeof stderr !== 'object' || control !== undefined
-        || !positiveTimer(spec.graceMs)) throw new Error('unsupported projected Bash stdio or grace period')
+      if ((stdout !== 'pipe' && typeof stdout !== 'object') || (stderr !== 'pipe' && typeof stderr !== 'object')
+        || control !== undefined || !positiveTimer(spec.graceMs)) throw new Error('unsupported projected Bash stdio or grace period')
+      const input = stdin === 'pipe' ? new PassThrough() : undefined
+      const stdoutPipe = stdout === 'pipe' ? new PassThrough() : undefined
+      const stderrPipe = stderr === 'pipe' ? new PassThrough() : undefined
+      const stdoutCollector = typeof stdout === 'object' ? createCollector(stdout, 'stdout') : undefined
+      const stderrCollector = typeof stderr === 'object' ? createCollector(stderr, 'stderr') : undefined
+      const collected = {
+        ...(stdoutCollector === undefined ? {} : { stdout: stdoutCollector }),
+        ...(stderrCollector === undefined ? {} : { stderr: stderrCollector }),
+      }
       const call: ProjectedBashCall = {
         argv: prepared.argv, mode: prepared.mode, generation: prepared.generation, cwd: spec.cwd,
-        stdin: stdin === 'ignore' ? undefined : stdin.data, graceMs: spec.graceMs,
+        stdin: typeof stdin === 'object' ? stdin.data : undefined, ...(input === undefined ? {} : { input }), graceMs: spec.graceMs,
         env: Object.fromEntries(Object.entries(spec.env ?? {}).filter(
           (entry): entry is [string, string] => entry[1] !== undefined && !secretName.test(entry[0]),
         )),
       }
-      const collected = { stdout: createCollector(stdout, 'stdout'), stderr: createCollector(stderr, 'stderr') }
       const controller = new AbortController()
       const signals = [controller.signal]
       if (spec.signal) signals.push(spec.signal)
       if (prepared.signal) signals.push(prepared.signal)
       const signal = AbortSignal.any(signals)
       const quiet = Promise.withResolvers<{ confirmed: true } | { confirmed: false; cause: unknown }>()
+      const emit = (stream: 'stdout' | 'stderr', chunk: Uint8Array): void => {
+        const bytes = Buffer.from(chunk)
+        if (stream === 'stdout') {
+          if (stdoutCollector) stdoutCollector.push(bytes)
+          else if (stdoutPipe && !stdoutPipe.destroyed) stdoutPipe.write(bytes)
+        } else if (stderrCollector) stderrCollector.push(bytes)
+        else if (stderrPipe && !stderrPipe.destroyed) stderrPipe.write(bytes)
+      }
       const done = supervisor.run({
         generation: call.generation, mode: call.mode, signal,
         create: (projection, executionId) => {
           if (projection.revision.workspace !== workspace || !bindingReady(call.cwd, call.generation)) {
             throw new SandboxUnavailableError(call.mode, 'projection no longer belongs to the execution binding')
           }
-          const execution = scope.create(call, projection, executionId, (stream, chunk) => collected[stream].push(Buffer.from(chunk)))
+          const execution = scope.create(call, projection, executionId, emit)
           return {
             prepare: signal => execution.prepare(signal),
             execute: signal => {
@@ -164,11 +182,14 @@ export function createProjectedDshProviders(scope: ProjectedDshAssembly): {
           }
         },
       }).finally(() => {
-        collected.stdout.seal()
-        collected.stderr.seal()
+        stdoutCollector?.seal()
+        stderrCollector?.seal()
+        if (stdoutPipe && !stdoutPipe.destroyed) stdoutPipe.end()
+        if (stderrPipe && !stderrPipe.destroyed) stderrPipe.end()
+        if (input && !input.destroyed && !input.writableEnded) input.end()
       })
       const handle: SubprocessHandle = {
-        stdin: undefined, stdout: undefined, stderr: undefined, control: undefined, collected, done,
+        stdin: input, stdout: stdoutPipe, stderr: stderrPipe, control: undefined, collected, done,
         terminate: () => controller.abort(new Error('projected command terminated')),
         waitForExit: signal => waitForQuiescence(quiet.promise, signal),
       }

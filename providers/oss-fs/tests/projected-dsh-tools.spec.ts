@@ -66,6 +66,13 @@ async function fixture() {
               await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
               signal.throwIfAborted()
               break
+            case 'fixture stream': {
+              const chunks: Buffer[] = []
+              if (call.input) for await (const chunk of call.input) chunks.push(Buffer.from(chunk))
+              output('stdout', Buffer.concat(chunks))
+              output('stderr', encode('stream-diagnostic'))
+              return { exitCode: 0, signal: null }
+            }
             case 'fixture stdio':
               output('stdout', encode(call.stdin ?? ''))
               output('stderr', encode('diagnostic'))
@@ -175,12 +182,27 @@ it('consumes records once, validates scope and exposes a synchronous subprocess 
     expect(handle.collected.stdout?.readFrom(0).text).toBe('input')
     expect(handle.collected.stderr?.readFrom(0).text).toBe('diagnostic')
     expect(calls[0]?.env).toEqual({ LISTEN: 'explicit' })
+
+    const piped = await ctx.sandbox.confine(['bash', '-c', 'fixture stream'], policy)
+    const raw = ctx.subprocess.spawn({
+      argv: piped.argv, cwd: root, graceMs: 100,
+      env: {}, stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
+    })
+    const stdout: Buffer[] = []
+    const stderr: Buffer[] = []
+    raw.stdout?.on('data', chunk => stdout.push(Buffer.from(chunk)))
+    raw.stderr?.on('data', chunk => stderr.push(Buffer.from(chunk)))
+    raw.stdin?.end('duplex-input')
+    expect(await raw.done).toEqual({ exitCode: 0, signal: null })
+    expect(Buffer.concat(stdout).toString()).toBe('duplex-input')
+    expect(Buffer.concat(stderr).toString()).toBe('stream-diagnostic')
+    expect(await raw.waitForExit()).toBe(true)
     const wrongPath = await prepare()
     expect(() => ctx.subprocess.spawn({ ...spec(wrongPath.argv), cwd: '/workspace-other' })).toThrow(/confinement record/)
     const stale = await prepare()
     setGeneration(2)
     expect(() => ctx.subprocess.spawn(spec(stale.argv))).toThrow(/confinement record/)
-    expect(calls).toHaveLength(1)
+    expect(calls).toHaveLength(2)
   } finally {
     await Promise.all([ctx.fiber.dispose(), other.fiber.dispose()])
   }

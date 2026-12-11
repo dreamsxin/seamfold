@@ -102,7 +102,7 @@
 
 锁定版本的 `SandboxBashExecutor` 将 `ctx.sandbox.confine()` 返回的 `argv` 交给 `ctx.subprocess.spawn()`。`SubprocessSpawnSpec` 没有策略字段。候选 A 的 `ctx.sandbox` 因此需在受信任的作用域内登记短时、一次性调用记录，保存原命令 argv、模式、工作区和世代。返回 argv 只携带内部调用标识，配对的 `ctx.subprocess` 按作用域核对并消费记录。标识禁止出现在 Pod 命令、模型参数、子进程环境和普通日志中。实际 cwd 在 `spawn()` 侧按同一工作区重新校验。缺少记录、记录已消费、作用域不同或不受支持的附加可写根均须在分配 Pod 前拒绝。
 
-候选 B 的 `SshSandboxProvider` 通过 `sandbox` RPC 把策略交给远端，`SshSubprocessRuntime` 再经 `process.prepare` 和 `process.start` 请求启动。上游 `runSshHelper()` 内部固定装配 `LocalSandboxProvider` 与 `LocalSubprocessRuntime`，当前入口无法仅通过 DSH 客户端 profile 切换服务端 Provider。候选 B 需有可注入配对 Provider 的 helper 装配，经独立评审后保留既有 RPC 和认证边界。一次性记录绑定已认证 helper 会话，SSH 断连、租约到期或 helper 退出后禁止复用。
+候选 B 的 `SshSandboxProvider` 通过 `sandbox` RPC 把策略交给远端，`SshSubprocessRuntime` 再经 `process.prepare` 和 `process.start` 请求启动。上游 `runSshHelper()` 内部固定装配 `LocalSandboxProvider` 与 `LocalSubprocessRuntime`，当前入口无法仅通过 DSH 客户端 profile 切换服务端 Provider。候选 B 使用只改变 helper 本地 `Context` 创建的最小构建补丁：`runSshHelper(transport, createServices = services)`。默认 entry 继续调用原服务工厂，既有部署不变。定制 entry 在锁定 DSH checkout 应用该补丁后注入配对 `ctx.sandbox`/`ctx.subprocess`，沿用既有版本握手、RPC、Unix socket 流认证和清理实现。不改 SSH RPC schema，不把运行参数增加到模型工具。补丁及注入契约测试仅用于候选评估，须在独立 DSH 副本构建。一次性记录绑定已认证 helper 会话，SSH 断连、租约到期或 helper 退出后禁止复用。 针对候选的最小补丁和注入契约测试归档在 [SSH helper factory 验证夹具](fixtures/p0-dsh-ssh-helper-services.patch)。只在隔离的锁定 DSH 构建中应用，不改原上游检出。
 
 执行主管从权威存储取得投影，准备 Pod、验证有效挂载和出站限制，再在允许用户命令运行前核对提交凭据。存储层的 `readProjection()` 与 `assertProjectionCurrent()` 仅证明选中的修订及再次核对结果。主管仍需串行处理同一工作区的启动许可和世代接替，并持有运行记录直到已确认终止或隔离。进程运行期间的并发文件变更由发布端比较受影响路径的版本判定。工作区读取、绑定许可、进程退出和发布确认各自记录状态。
 

@@ -7,7 +7,7 @@
 
 ## 结论
 
-当前不能声称 P0 已完成。候选 A 的六项 DSH 原生工具动作已在真实 gVisor 上完成合成联调，工具 schema、Provider 选路、只读和子目录 cwd 均有证据。该轮存储采用内存 OSS 传输。候选 B 的 POSIX SSH helper 和真实 OSS 工作区仍未验收。因此 ADR-P0-001 和 ADR-P0-002 继续保持“提案，待证据验证与人工批准”，不得进入生产设计或合并。
+当前不能声称 P0 已完成。候选 A 的六项 DSH 原生工具动作已在真实 gVisor 上完成合成联调，工具 schema、Provider 选路、只读和子目录 cwd 均有证据。该轮存储采用内存 OSS 传输。候选 B 的 DSH helper factory 与原生 SSH provider 已有内存协议验收，OpenSSH 运行、远端 gVisor Pod 和真实 OSS 工作区仍未验收。因此 ADR-P0-001 和 ADR-P0-002 继续保持“提案，待证据验证与人工批准”，不得进入生产设计或合并。
 
 ## 验收矩阵
 
@@ -170,6 +170,33 @@ SEAMFOLD_P0_BASH_IMAGE_ID='sha256:87b525b5dc81d946c9c098e6ebab87aa7a1680906a584c
 ```
 
 已执行的验收范围限于候选 A 的本地合成部署。完整验收需要真实非生产 OSS、候选 B 的 SSH helper、部署边界和批准后的生产装配。
+
+## 候选 B DSH SSH helper 注入验证
+
+锁定 DSH `0.2.3-alpha.4` helper 原先在内部固定装配本地 sandbox/subprocess。仓库新增最小 helper 服务工厂注入补丁，可选择自定义本地 `Context` 服务装配；默认 `runSshHelper(transport)` 仍绑定原工厂。补丁不改 helper RPC schema 或模型工具。补丁 `--dry-run` 已针对未修改的 `D:\\work\\deepseek-harness` 源文件通过；未改动该 DSH checkout。
+
+隔离 Linux DSH 源码副本应用补丁后，候选 B 集成测试真实执行上游 `SshSandboxProvider`、`SshSubprocessRuntime` 与 helper。`SshRpcPeer` 管理握手和 RPC；实际 Unix socket stream 通过上游一次性 capability 验证。注入 helper factory 中装配候选配对 Provider 与合成运行驱动。同一原生 DSH 会话依次通过 OSS `read`、远程 Bash 读取和修改、旧观察 `edit` 返回 `FS_STALE_VERSION`、Bash 创建并由 `read` 读回。锁定 checkout 上 SSH helper/subprocess/sandbox 回归 9 个文件、83 个测试通过，helper 注入集成另 1 个测试通过；SSH 包 TypeScript project-reference 构建通过。
+
+此结果只验证 POSIX SSH RPC/helper seam 与一个注入 factory 的候选合成工作区。数据在测试进程内存；测试未启动 `sshd`、未在 gVisor 中运行 helper 或命令 Pod，未证明远端工作区挂载、断链清理、租户认证或真实 OSS。候选 B 仍须应用补丁构建受控 helper，接入受信任的执行主管，并完成 OpenSSH → gVisor Pod → 存储发布的隔离对照。测试文件见 [`p0-dsh-ssh-helper-services.integration.spec.ts`](fixtures/p0-dsh-ssh-helper-services.integration.spec.ts)，最小补丁见 [`p0-dsh-ssh-helper-services.patch`](fixtures/p0-dsh-ssh-helper-services.patch)。在锁定 DSH 的**隔离副本**根目录准备依赖源，应用补丁并按以下命令复跑；不要修改原始 DSH checkout：
+
+```bash
+mkdir -p providers/oss-fs/src providers/oss-fs/tests packages/ssh/ssh/tests/seamfold-p0
+cp "$SEAMFOLD_REPO"/providers/oss-fs/src/*.ts providers/oss-fs/src/
+cp "$SEAMFOLD_REPO"/providers/oss-fs/tests/memory-objects.ts providers/oss-fs/tests/
+cp "$SEAMFOLD_REPO"/docs/specs/001-shared-execution-world/fixtures/p0-dsh-ssh-helper-services.integration.spec.ts \
+  packages/ssh/ssh/tests/seamfold-p0/
+sed -i 's#../../../../providers/oss-fs#../../../../../providers/oss-fs#g' \
+  packages/ssh/ssh/tests/seamfold-p0/p0-dsh-ssh-helper-services.integration.spec.ts
+patch --dry-run -p1 < "$SEAMFOLD_REPO/docs/specs/001-shared-execution-world/fixtures/p0-dsh-ssh-helper-services.patch"
+patch -p1 < "$SEAMFOLD_REPO/docs/specs/001-shared-execution-world/fixtures/p0-dsh-ssh-helper-services.patch"
+pnpm exec tsc -b packages/ssh/ssh/tsconfig.json --pretty false
+pnpm exec vitest run --maxWorkers=2 \
+  packages/ssh/ssh/tests/helper-runtime.spec.ts \
+  packages/ssh/ssh/tests/helper-boundaries.spec.ts \
+  packages/ssh/ssh/tests/stream-security.spec.ts \
+  packages/ssh/subprocess-ssh/tests packages/ssh/sandbox-ssh/tests \
+  packages/ssh/ssh/tests/seamfold-p0/p0-dsh-ssh-helper-services.integration.spec.ts
+```
 
 ## Linux 基线复现
 
