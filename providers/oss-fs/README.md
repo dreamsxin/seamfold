@@ -10,12 +10,14 @@ Use the P0 baseline Node.js version, 24.22.3.
 npm --prefix providers/oss-fs test
 ```
 
+This includes offline tests for the fail-closed bucket-versioning preflight; it does not contact OSS.
+
 The local contract tests use a memory transport and a fake OSS SDK client. For the [live experiment](../../docs/specs/001-shared-execution-world/tasks.md), install the locked SDK with `npm --prefix providers/oss-fs ci --legacy-peer-deps` and run `npm --prefix providers/oss-fs run test:oss` with the following inputs from an authorized test deployment:
 
 - `SEAMFOLD_P0_OSS_ENDPOINT`, `SEAMFOLD_P0_OSS_REGION`, `SEAMFOLD_P0_OSS_BUCKET`, and `SEAMFOLD_P0_OSS_PREFIX` identify the dedicated, unversioned test bucket and reserved prefix.
-- `SEAMFOLD_P0_OSS_ACCESS_KEY_ID`, `SEAMFOLD_P0_OSS_ACCESS_KEY_SECRET`, and `SEAMFOLD_P0_OSS_STS_TOKEN` are passed by the secret provider. The runner receives limited read/write access to its test prefix.
+- `SEAMFOLD_P0_OSS_ACCESS_KEY_ID`, `SEAMFOLD_P0_OSS_ACCESS_KEY_SECRET`, and `SEAMFOLD_P0_OSS_STS_TOKEN` must come from the approved local secret provider. Do not place them in files, command arguments, or logs. Use an identity with only the required test-bucket object operations and `GetBucketVersioning`; do not grant delete, policy, or bucket-configuration mutation access to the test identity.
 
-The live probe creates synthetic objects under a unique prefix and prints that prefix for approved cleanup. A simulator and a successful SDK call provide narrower evidence than the native DSH/gVisor acceptance matrix.
+Before writing test objects, `test:oss` calls OSS `GetBucketVersioning` and refuses both `Enabled` and `Suspended`; a missing versioning status is required for the P0 AppendObject journal contract. The test does not attempt to change the bucket configuration. Use a dedicated, unversioned test bucket and a reserved prefix with an approved cleanup owner. The live probe creates synthetic objects under a unique run prefix and prints it for separately approved cleanup; the run identity cannot delete objects. The live OSS probe exercises OSS object APIs only and is narrower evidence than the native DSH/gVisor acceptance matrix.
 
 ## DSH contract tests
 

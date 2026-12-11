@@ -28,7 +28,7 @@
     "@deepseek-ai/dsh-subprocess-local": "0.2.3-alpha.4"
   },
   "scripts": {
-    "test": "node --test tests/oss-workspace-store.test.ts tests/workspace-execution-supervisor.test.ts",
+    "test": "node --test tests/oss-preflight.test.mjs tests/oss-workspace-store.test.ts tests/workspace-execution-supervisor.test.ts",
     "test:oss": "node --test tests/oss-live.test.mjs"
   },
   "devDependencies": {

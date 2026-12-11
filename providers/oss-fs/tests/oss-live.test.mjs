@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import OSS from 'ali-oss'
 import { AliOssWorkspaceObjects, AppendPositionConflict, ObjectStoreConflictError, OssWorkspaceStore, WorkspaceCommitUnknown } from '../src/index.ts'
+import { assertAppendJournalBucketVersioning } from '../src/append-journal-preflight.mjs'
 
 function required(name) {
   const value = process.env[name]
@@ -17,9 +18,10 @@ const base = required('SEAMFOLD_P0_OSS_PREFIX')
 assert.match(base, /^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/)
 const workspace = `${base}/p0-${randomUUID()}`
 const key = `${workspace}/sample.txt`
-const client = () => new AliOssWorkspaceObjects(new OSS({
+const bucket = required('SEAMFOLD_P0_OSS_BUCKET')
+const ossClient = () => new OSS({
   endpoint: endpoint.href,
-  bucket: required('SEAMFOLD_P0_OSS_BUCKET'),
+  bucket,
   region: required('SEAMFOLD_P0_OSS_REGION'),
   accessKeyId: required('SEAMFOLD_P0_OSS_ACCESS_KEY_ID'),
   accessKeySecret: required('SEAMFOLD_P0_OSS_ACCESS_KEY_SECRET'),
@@ -27,7 +29,15 @@ const client = () => new AliOssWorkspaceObjects(new OSS({
   retryMax: 0,
   timeout: 10_000,
   authorizationV4: true,
-}))
+})
+const client = () => new AliOssWorkspaceObjects(ossClient())
+
+// P0 relies on AppendObject's unversioned position-guard behavior. Check the
+// operator-selected bucket before creating even a synthetic test object; do
+// not try to change bucket configuration from this test credential.
+const versioning = await ossClient().getBucketVersioning(bucket)
+assertAppendJournalBucketVersioning(versioning)
+console.log('P0 OSS preflight: bucket versioning is not enabled; the live tests use an isolated prefix')
 const bytes = text => new TextEncoder().encode(text)
 
 // Only creates synthetic records under a new prefix. Cleanup uses the separate

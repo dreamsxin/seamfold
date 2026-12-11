@@ -24,6 +24,8 @@
 
 - Seamfold：`python scripts/check_docs.py` 通过。
 - Seamfold：`git diff --check` — 通过。
+- OSS live preflight：已实现并用离线测试覆盖只接受 `GetBucketVersioning` 未返回状态的 bucket；`Enabled`、`Suspended`、缺失响应和未知状态均在创建对象前拒绝。此预检不是 OSS 在线证据。
+- 2026-12-11 本地运行环境未提供 OSS endpoint、bucket、region、prefix、临时访问密钥和 STS token 配置；未发起阿里云 OSS 请求或创建远端对象。
 - `providers/oss-fs`：版本化对象存储 seam 的创建、条件替换、旧版本拒绝、更新保留和路径越界冒烟检查 — 通过；上层 DSH 绑定已通过本地测试，真实 OSS 仍待验证。
 - DSH 基线提交：`da0d9842537f4ce472691d53ad9467eaa5a0b0a8` — 本地 checkout 匹配。
 - DSH `fs-observation-policy` 单文件测试：`24/24` 通过（Node `v24.22.3`）。
@@ -81,6 +83,10 @@ kubectl --context docker-desktop -n seamfold-p0-write-probe-20261211 \
 ```
 
 探针命名空间和 Pod 已清理。该结果验证了指定卷类型与运行时配置在合成样本中的可观测性。真实执行还须从主管确认单一写者、卷身份和受管进程清理，验证时钟间隔、目录操作和异常路径。DSH 请求链、OSS 发布和进程清理未在此探针中执行。
+
+## OSS 准入门与本地存储回归
+
+候选 live test 在创建任何对象前调用 ali-oss `GetBucketVersioning`，未启用状态才继续。仅有 versioning 未启用的响应可通过；Enabled、Suspended、未知或不可解析的结果均失败关闭。测试账号须获批 `GetBucketVersioning` 和专用测试前缀所需的最小权限，不应提供 delete 或 bucket 配置修改权限。离线门禁随 `npm --prefix providers/oss-fs test` 运行。当前环境没有 live endpoint/bucket/STS 配置，正式 OSS 实测仍阻塞于 `TASK-004`。
 
 ## OSS 候选存储实现进度
 
