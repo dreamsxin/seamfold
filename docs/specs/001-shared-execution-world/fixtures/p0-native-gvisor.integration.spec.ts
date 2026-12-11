@@ -23,7 +23,7 @@ import { withDockerDesktopProbe } from './p0-gvisor-driver.mjs'
 import { MemoryObjects } from './memory-objects.ts'
 
 const observer = process.env.SEAMFOLD_P0_OBSERVER_WIN
-const imageId = process.env.SEAMFOLD_P0_BASH_IMAGE_ID ?? 'sha256:5adf3bbf656302eccf4e479cdeec96753539fb227b3aedc8395a7c2d563bff96'
+const imageId = process.env.SEAMFOLD_P0_BASH_IMAGE_ID ?? 'sha256:87b525b5dc81d946c9c098e6ebab87aa7a1680906a584c5a84e3d591ec37273f'
 const root = '/workspace'
 const workspace = 'fixture/p0-native'
 const sessionId = brandString<SessionId>('p0-native-gvisor')
