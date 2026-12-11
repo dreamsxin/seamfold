@@ -12,6 +12,10 @@
     "./dsh-filesystem": {
       "types": "./src/dsh-filesystem.ts",
       "default": "./src/dsh-filesystem.ts"
+    },
+    "./dsh-projected-execution": {
+      "types": "./src/dsh-projected-execution.ts",
+      "default": "./src/dsh-projected-execution.ts"
     }
   },
   "peerDependencies": {
@@ -19,7 +23,9 @@
     "@deepseek-ai/cordis": "4.2.0-alpha.3",
     "@deepseek-ai/schemastery": "3.20.0-alpha.3",
     "@deepseek-ai/dsh-fs-patch": "0.2.3-alpha.4",
-    "@deepseek-ai/dsh-sandbox": "0.2.3-alpha.4"
+    "@deepseek-ai/dsh-sandbox": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-subprocess": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-subprocess-local": "0.2.3-alpha.4"
   },
   "scripts": {
     "test": "node --test tests/oss-workspace-store.test.ts tests/workspace-execution-supervisor.test.ts",

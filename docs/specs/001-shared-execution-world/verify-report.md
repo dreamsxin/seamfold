@@ -118,7 +118,20 @@ go build -trimpath -buildvcs=false -o "$buildDir\observer" "$fixture/p0-volume-o
 node "$fixture/p0-gvisor-supervisor.live.mjs" "$buildDir\observer"
 ```
 
-四个对照使用内存 OSS 传输、固定命令和本机节点访问。独立命名空间的测试资源及节点上的临时采集器已清理。DSH 原生工具和 SSH helper 尚未连接此驱动。持久 OSS、候选实际出站许可和集群部署凭据均需要在后续候选验收中单独验证。
+四个对照使用内存 OSS 传输、固定命令和本机节点访问。独立命名空间的测试资源及节点上的临时采集器已清理。此夹具尚未由 DSH 原生工具或 SSH helper 调用。原生工具另以合成驱动验证配对 Provider。持久 OSS、候选实际出站许可和集群部署凭据均需要在后续候选验收中单独验证。
+
+## 候选 A 原生 DSH 调用链
+
+`TASK-014` 在锁定 DSH checkout 装配 `DshOssFileSystem`、观察策略、候选 `ctx.sandbox` 和 `ctx.subprocess`，再加载上游 `bash-sandbox` 与原生工具。测试使用同一 DSH 会话、候选执行主管、合成驱动和内存 OSS 传输。
+
+| 检查 | 结果 |
+| --- | --- |
+| 原生 `write` 或 `edit` 后立即 Bash 读取，Bash 创建后立即原生 `read` | 同一工作区和执行世代内通过。测试驱动收到 `/bin/bash -c`、预绑定 cwd 与策略，执行期间可以读到主管确立的占用。 |
+| 原生 `read → bash → edit` | Bash 更新发布后，保留旧观察的 `edit` 返回 `FS_STALE_VERSION`，工作区保留更新。 |
+| 工作目录恢复的 `processPath` 拒绝和工具 schema | 撤销绑定后返回 `FS_PERMISSION_DENIED`，未到达 `spawn`。原生工具快照与锁定快照一致。 |
+| Provider 调用消费和生命周期 | 拒绝缺失、跨装配、重复、旧世代和越界路径。同步句柄通过 stdin、独立 stdout/stderr、退出状态、取消和清理等待对照。运行环境仅收到通过清洗的显式变量。 |
+
+[DSH 契约复现命令](../../../providers/oss-fs/README.md#dsh-contract-tests)运行 13 项测试，其中新增 3 项配对 Provider 用例。生产源码按上游 TypeScript 项目引用检查通过。这组测试使用合成驱动执行预定义效果，六项产品验收仍待在实际 gVisor 与非生产 OSS 上运行。
 
 ## Linux 基线复现
 

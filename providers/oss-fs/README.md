@@ -26,10 +26,15 @@ fixture=packages/fs/tool-fs/tests/seamfold-oss-fs
 mkdir -p "$fixture/src" "$fixture/tests"
 cp "$SEAMFOLD_REPO"/providers/oss-fs/src/*.ts "$fixture/src/"
 cp "$SEAMFOLD_REPO"/providers/oss-fs/tests/*.ts "$fixture/tests/"
-pnpm exec vitest run --maxWorkers=2 "$fixture/tests/object-store.spec.ts" "$fixture/tests/native-tools.spec.ts"
+cp "$SEAMFOLD_REPO"/docs/specs/001-shared-execution-world/fixtures/seamfold-p0-tool-schemas.json "$fixture/tests/"
+pnpm exec vitest run --maxWorkers=2 \
+  "$fixture/tests/object-store.spec.ts" "$fixture/tests/native-tools.spec.ts" \
+  "$fixture/tests/projected-dsh-tools.spec.ts"
 ```
 
 `@seamfold/provider-oss-fs/dsh-filesystem` registers the DSH `ctx.fs` service. Its injected `objectStore` and `workspaceExecution` services must be supplied by trusted deployment code. Filesystem targets use a workspace-scoped key. The execution binding must supply the expected absolute path before a mutation can proceed.
+
+`@seamfold/provider-oss-fs/dsh-projected-execution` supplies the candidate Bash sandbox and subprocess pair. Create one pair for each trusted DSH scope and mount both providers together. The pair needs a ready execution generation, the same path binding as the filesystem and a runtime driver verified against the candidate isolation policy. Its foreground Bash profile uses collected output and ignores or supplies batch stdin.
 
 ## Integration status
 
