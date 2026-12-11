@@ -24,6 +24,7 @@
 
 - Seamfold：`python scripts/check_docs.py` — 通过（27 份 Markdown）。
 - Seamfold：`git diff --check` — 通过。
+- `providers/oss-fs`：版本化对象存储 seam 的创建、条件替换、旧版本拒绝、更新保留和路径越界冒烟检查 — 通过；尚未接入 DSH `FileSystem` 或真实 OSS。
 - DSH 基线提交：`da0d9842537f4ce472691d53ad9467eaa5a0b0a8` — 本地 checkout 匹配。
 - DSH `fs-observation-policy` 单文件测试：`24/24` 通过（Node `v24.22.3`）。
 - DSH Windows 目标套件：SSH 文件 Provider 的路径/字节写测试出现 6 个平台相关失败；Bash 环境套件因 `@deepseek-ai/dsh-environment` 构建入口不可解析未运行。不能将此结果作为 P0 验收通过。

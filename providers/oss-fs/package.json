@@ -1,0 +1,16 @@
+{
+  "name": "@seamfold/provider-oss-fs",
+  "private": true,
+  "type": "module",
+  "description": "Versioned OSS workspace storage seam for the DSH filesystem provider",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./src/*": "./src/*"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-fs": "0.2.3-alpha.4"
+  }
+}
