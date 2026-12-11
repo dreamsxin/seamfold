@@ -1,6 +1,6 @@
 # DSH 原生 Agent 运行与恢复设计
 
-Seamfold 以 DSH 的 Agent loop 为核心。会话、工具、Skill、审批及可选的子 Agent 和工作流均沿用 DSH 接口。Seamfold 的控制面负责租户授权、资源分配、持久化服务和运行生命周期。Microsoft Agent Framework 提供会话状态、检查点和人工参与的设计参考。整体服务和数据边界见 [SaaS 整体设计](saas-architecture.md)。
+Seamfold 以 DSH 的 Agent loop 为核心。会话、工具、Skill、审批及可选的子 Agent 和工作流均沿用 DSH 接口。Seamfold 的控制面负责租户授权、资源分配、持久化服务和运行生命周期。Microsoft Agent Framework 提供会话状态、检查点和人工参与的设计参考。整体服务和数据边界见 [SaaS 整体设计](saas-architecture.md)。在线运行采集、Agent 行为时间线与回放治理见[平台运行观测与 Agent Trace 设计](runtime-observability-tracing.md)；trace 不替代本设计中的 DSH SessionEvent 恢复游标。
 
 ## 能力归属
 

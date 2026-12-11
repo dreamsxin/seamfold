@@ -2,7 +2,7 @@
 
 Seamfold is a planned Kubernetes-native runtime for [DeepSeek Harness (DSH)](https://github.com/deepseek-ai/deepseek-harness). It pairs an object-storage-backed filesystem with a sandboxed subprocess provider so DSH file tools and commands can work on the same tenant workspace while retaining their existing tool names and argument schemas.
 
-**Status: P0 product requirements approved.** The [P0 plan](docs/specs/001-shared-execution-world/plan.md) is under review. This repository contains architecture and product documents. Provider implementation and deployment instructions will follow the specification and design reviews. Start with the [P0 product requirements](docs/specs/001-shared-execution-world/prd.md) or the [DSH compatibility notes](docs/reference/dsh-compatibility.md). The [SaaS architecture draft](docs/design/backend/saas-architecture.md) covers tenant and user data isolation, Skill and plugin storage, and independent scaling for DSH core and POSIX SSH execution Pods. The [DSH runtime and recovery design](docs/design/backend/agent-orchestration.md) describes native sessions, approvals, and optional DSH workflows.
+**Status: P0 product requirements approved.** The [P0 plan](docs/specs/001-shared-execution-world/plan.md) is under review. This repository contains architecture and product documents. Provider implementation and deployment instructions will follow the specification and design reviews. Start with the [P0 product requirements](docs/specs/001-shared-execution-world/prd.md) or the [DSH compatibility notes](docs/reference/dsh-compatibility.md). The [SaaS architecture draft](docs/design/backend/saas-architecture.md) covers tenant and user data isolation, Skill and plugin storage, and independent scaling for DSH core and POSIX SSH execution Pods. A separate [runtime observability and Agent trace proposal](docs/design/backend/runtime-observability-tracing.md) outlines online traces, replay, regression evaluation, and rollout stop-loss gates; it is not an implementation approval. The [DSH runtime and recovery design](docs/design/backend/agent-orchestration.md) describes native sessions, approvals, and optional DSH workflows.
 
 ## Why Seamfold
 
@@ -28,6 +28,8 @@ DSH also has a separate sandbox policy seam and can route individual calls to se
 ## Roadmap
 
 The [implementation plan draft](docs/design/implementation-plan.md) describes delivery gates, dependencies, and verification for each phase. The [implementation readiness review](docs/design/implementation-readiness-review.md) records the remaining approvals and decisions.
+
+Continuous production Agent observability is a separate proposal: the [runtime observability and Agent trace design](docs/design/backend/runtime-observability-tracing.md) outlines linked execution traces, privacy controls, authorized replay, offline regression, and canary stop-loss. It requires its own SDD approvals before implementation.
 
 | Phase | Scope | Exit criterion |
 | --- | --- | --- |
