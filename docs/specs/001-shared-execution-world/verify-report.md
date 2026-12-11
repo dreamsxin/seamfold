@@ -31,6 +31,10 @@
 - DSH 增补 Linux 上游基线：使用同一锁定版本运行 `pnpm exec vitest run --maxWorkers=3 packages/sandbox/sandbox-local/tests packages/sandbox/sandbox-policy/tests packages/shell/bash-sandbox/tests`，9 个文件、164 个测试通过。目标 Pod 的 runner 和策略仍待 `TASK-003` 验证。
 - Kubernetes：当前上下文 `docker-desktop` 可连接，节点 Ready，但 `kubectl get runtimeclass` 为空。不能提供 gVisor 证据。
 
+## OSS 候选存储实现进度
+
+已实现 `OssWorkspaceStore` 和 `AliOssWorkspaceObjects`。本地 `npm --prefix providers/oss-fs test` 覆盖重建、同字节重写、条件写入竞争、旧世代拒绝、应答核对、待核对状态和损坏检测，共 7 项通过。测试端使用内存传输和受控 SDK 替身。仓库附 `test:oss` 合成数据实验入口，尚缺获准的非生产 OSS 配置。未决状态目前仅在服务实例内阻断后续写入，跨进程恢复前仍需持久化未决记录和接替控制。
+
 ## Linux 基线复现
 
 从锁定提交导出独立源码副本，使用 WSL Ubuntu 的 Linux Node `v24.22.3` 和 pnpm `11.28.5`，在该副本根目录运行以下命令。全量依赖安装被前端文档预览的 SheetJS 下载超时阻断。过滤安装只排除该前端包，保留原锁文件及其余测试依赖。
@@ -65,7 +69,7 @@ pnpm exec vitest run packages/shell/tool-bash/tests/seamfold-p0-local-probe.spec
 
 ## 阻塞与解锁条件
 
-1. 明确审批候选验证计划、实验设计和任务，再编写候选 Provider 与部署配置。
+1. 候选计划、设计及任务已由受用户授权的项目经理批准。按计划实现候选、运行本地契约测试。
 2. 确认目标测试集群的 gVisor `RuntimeClass`，以及非生产 OSS 工作区、受限凭证引用和清理范围。
 3. 装配两个保留 OSS `ctx.fs` 的候选，用同一 DSH 基线验证六项 AC、每次调用策略、旧写者与进程清理、故障语义和实际选路。
 4. 基于候选证据审议两份 ADR。生产设计和任务获批后，实现生产组合并重新完成 P0 原生验收。

@@ -12,5 +12,12 @@
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-fs": "0.2.3-alpha.4"
+  },
+  "scripts": {
+    "test": "node --test tests/oss-workspace-store.test.ts",
+    "test:oss": "node --test tests/oss-live.test.mjs"
+  },
+  "devDependencies": {
+    "ali-oss": "6.23.0"
   }
 }

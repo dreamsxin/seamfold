@@ -1,9 +1,9 @@
 # P0 候选验证 Spike 设计
 
-- **状态：评审草案，限于隔离候选验证；不是生产实现设计。**
+- **状态：已由受用户授权的项目经理批准用于隔离候选验证（2026-12-11）。**
 - **阶段：** `/sdd-design`（spike）
 - **依据：** [已批准 PRD](prd.md)、[P0 实施计划](plan.md)、[DSH 兼容性参考](../../reference/dsh-compatibility.md)
-- **当前授权边界：** 用户于 2026-12-11 指示开始分配任务和实施。此授权用于启动本 spike 准备与候选验证，不批准 ADR-P0-001/002 的生产拓扑，不授权使用客户数据或生产凭证。
+- **当前授权边界：** 2026-12-11 用户委托项目经理负责实施与审批。本次批准范围为本文的候选机制、合成数据测试和已明确归属的非生产实验环境。生产拓扑和两份 ADR 依运行证据另行决定。
 
 ## 1. 目标与非目标
 
@@ -113,7 +113,7 @@ ADR 选型另收集相同预期版本的并发条件写入、条件创建、响�
 
 ## 6. 通过门禁
 
-Spike 设计和 `tasks.md` 需获批后才可创建测试资源或新增/修改 Provider 代码。所有适用 AC 证据收集并完成独立设计审查后，分别评审 ADR-P0-001/002。只有 ADR 获批后，才能撰写生产 `design.md` 和实现任务。当前任务分解见 [tasks.md](tasks.md)。
+本设计和任务清单获批后可编写候选代码及本地契约测试。目标环境实测使用预检通过的隔离资源。所有适用 AC 证据收集并完成独立设计审查后，分别评审 ADR-P0-001/002。只有 ADR 获批后，才能撰写生产 `design.md` 和实现任务。当前任务分解见 [tasks.md](tasks.md)。
 
 [oss-put]: https://www.alibabacloud.com/help/en/oss/developer-reference/putobject
 [oss-append]: https://www.alibabacloud.com/help/en/oss/developer-reference/appendobject
