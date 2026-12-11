@@ -13,7 +13,7 @@
 
 ## 2. 固定基线与候选
 
-- DSH 分析基线：`0.2.3-alpha.4`，提交 `da0d9842537f4ce472691d53ad9467eaa5a0b0a8`。本机 checkout 目前匹配该提交。实验任务启动前需锁定可运行 Node/pnpm 版本、构建摘要和 profile/schema 快照；当前 Node `v24.22.1` 低于该 checkout 声明的最低 `24.22.3`，不能视作受支持的运行基线。
+- DSH 分析基线：`0.2.3-alpha.4`，提交 `da0d9842537f4ce472691d53ad9467eaa5a0b0a8`。已从该提交导出的源码在 WSL Ubuntu 下使用 Linux Node `v24.22.3`、pnpm `11.28.5` 通过相关基线测试，复现命令和范围见 [验证报告](verify-report.md#linux-基线复现)。候选实验仍需记录实际构建摘要、Cordis profile 和工具 schema 快照。
 - 两个候选从同一 DSH Cordis profile 复制，只变更 Provider 绑定和必要的候选参数：
   - **A：** OSS `ctx.fs` + 目标执行容器内受限的 `ctx.subprocess`/`ctx.sandbox`。
   - **B：** OSS `ctx.fs` + POSIX SSH `ctx.subprocess`/`ctx.sandbox`，仅在远端执行端与 OSS Provider 访问同一权威工作区时有效。不得以 `dsh-fs-ssh` 替换 OSS `ctx.fs`。
@@ -36,10 +36,18 @@
 | `AC-002` | 原生 `read(A)`，`edit(A→B)` 成功后立即 Bash 读取 B。 |
 | `AC-003` | Bash 在工作区新建文件并成功退出；立即原生 `read` 得到命令写入内容。 |
 | `AC-004` | 原生读取并保留旧观察；Bash 修改文件另一部分且成功退出；不再 read，旧观察调用 edit；必须得到 `FS_STALE_VERSION`，最终内容保留 Bash 更新。 |
-| `AC-005` | 设计阶段先选出 DSH 原生 Bash 可达、目标可解析但执行路径无法安全映射的场景；证明启动前返回可区分错误、命令未运行且无宿主机/其他工作区副作用。若没有这种原生调用形态，停止并提交 PRD 变更审批。 |
+| `AC-005` | 用下述会话工作目录恢复路径触发原生 `bash`。断言返回 `FS_PERMISSION_DENIED`，并验证启动计数为零、会话未改绑、宿主机和其他工作区无副作用。 |
 | `AC-006` | 对比锁定基线的工具名和 schema；追踪文件与 Bash 的实际 Provider、绑定工作区和租户参数，证明使用同一预绑定工作区且 schema 无租户字段。 |
 
 ADR 选型另收集相同预期版本的并发条件写入、条件创建、响应丢失/超时及重试证据；这些是决策证据，不新增 PRD 验收项。另验证 `spawn` 句柄、stdio、退出、取消、受管进程清理、helper/SSH 失联和失败关闭。
+
+### AC-005 原生触发与断言
+
+1. 用独立的合成工作区创建原生 DSH 会话，初始目录为该工作区根。由测试控制端经 `ctx.workingDirectory.set` 把会话移到工作区内的空子目录，再仅移除该测试子目录。原始目录须仍能经 OSS `ctx.fs.resolve` 和 `stat` 识别为目录。
+2. 构造同一原始目录的执行投影不可用场景。保留 OSS 侧的目录及元数据，以测试环境的可信绑定记录撤销执行映射。候选须证明 `processPath` 依据该绑定明确拒绝，返回 `FS_PERMISSION_DENIED`，且在失去映射后禁止使用旧路径。装配若始终返回配置中的路径字符串，该用例判为失败。
+3. 通过同一会话的原生 `bash` 入口发出前台调用，省略 `workdir`，命令使用合成标记文件作副作用探针。DSH 先调用 `ctx.workingDirectory.ensure`，当前目录缺失时检查原始目录并调用 `ctx.fs.processPath`。断言工具结果为 `isError` 且 `error.info.code` 为 `FS_PERMISSION_DENIED`。核对候选内 `spawn` 调用数、执行侧启动记录和标记文件均为空，当前会话未提交目录变更。另用正常映射的独立正向对照例确认执行监听和标记探针有效。
+
+本地探针已用原生工具注册表和真实工作目录服务跑通该链路，映射错误由本地测试替身注入。两个候选仍须在各自的真实装配和目标隔离环境复现。参见 [验收矩阵](verify-report.md#验收矩阵)。
 
 ## 5. 停止条件、工件与清理
 

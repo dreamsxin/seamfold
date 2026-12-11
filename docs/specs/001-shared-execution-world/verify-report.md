@@ -7,7 +7,7 @@
 
 ## 结论
 
-当前不能声称 P0 已完成。现有证据只覆盖 DSH 基线静态勘察、部分上游契约测试和文档质量检查；尚未在同一个 DSH 原生会话、真实 OSS 工作区及目标沙箱环境中运行六项 AC。因此 ADR-P0-001 和 ADR-P0-002 继续保持“提案，待证据验证与人工批准”，不得进入生产设计或合并。
+当前不能声称 P0 已完成。现有证据覆盖 DSH 源码勘察、Linux 上游基线、本地原生工具探针和文档质量检查。六项 AC 仍待在同一个 DSH 原生会话、真实 OSS 工作区及目标沙箱环境中运行。因此 ADR-P0-001 和 ADR-P0-002 继续保持“提案，待证据验证与人工批准”，不得进入生产设计或合并。
 
 ## 验收矩阵
 
@@ -16,13 +16,13 @@
 | `REQ-001` | `write` 后原生 `bash` 立即读到 A | 尚无 P0 Provider 装配、OSS 测试工作区或原生端到端日志 | 未验证 |
 | `REQ-002` | `edit` 后原生 `bash` 立即读到 B | 尚无 P0 Provider 装配、OSS 测试工作区或原生端到端日志 | 未验证 |
 | `REQ-003` | `bash` 创建后原生 `read` 读到内容 | 尚无 P0 Provider 装配、OSS 测试工作区或原生端到端日志 | 未验证 |
-| `REQ-004` | 旧观察的 `edit` 返回 `FS_STALE_VERSION` 且保留 Bash 写入 | 已确认上游存在观察策略和条件写入契约；尚无真实 profile 中的版本传播证据 | 未验证 |
-| `REQ-005` | 无法映射路径在 shell 启动前返回可区分错误 | 上游 `processPath` 为字符串契约；尚未找到已批准的原生触发场景 | 未验证；设计阻塞 |
+| `REQ-004` | 旧观察的 `edit` 返回 `FS_STALE_VERSION` 且保留 Bash 写入 | 本地原生 `read → bash → edit` 返回 `FS_STALE_VERSION`，并保留 Bash 的写入。候选 OSS 版本传播待验证 | 未验证 |
+| `REQ-005` | 无法映射路径在 shell 启动前返回可区分错误 | 本地原生 `bash` 进入工作目录恢复时，注入的 `processPath` 拒绝以 `FS_PERMISSION_DENIED` 返回，无 `spawn` 调用、目录变更或标记文件。候选的实际执行映射待验证 | 未验证 |
 | `REQ-006` | 原生 schema 兼容、实际 Provider 路由同一工作区、无租户字段 | 已完成静态调用链勘察；无实际 Seamfold 装配和运行路由证据 | 未验证 |
 
 ## 已执行检查
 
-- Seamfold：`python scripts/check_docs.py` — 通过（27 份 Markdown）。
+- Seamfold：`python scripts/check_docs.py` 通过。
 - Seamfold：`git diff --check` — 通过。
 - `providers/oss-fs`：版本化对象存储 seam 的创建、条件替换、旧版本拒绝、更新保留和路径越界冒烟检查 — 通过；尚未接入 DSH `FileSystem` 或真实 OSS。
 - DSH 基线提交：`da0d9842537f4ce472691d53ad9467eaa5a0b0a8` — 本地 checkout 匹配。
@@ -30,14 +30,31 @@
 - DSH Windows 目标套件：SSH 文件 Provider 的路径/字节写测试出现 6 个平台相关失败；Bash 环境套件因 `@deepseek-ai/dsh-environment` 构建入口不可解析未运行。不能将此结果作为 P0 验收通过。
 - Kubernetes：当前上下文 `docker-desktop` 可连接，节点 Ready，但 `kubectl get runtimeclass` 为空。不能提供 gVisor 证据。
 
+## Linux 基线复现
+
+从锁定提交导出独立源码副本，使用 WSL Ubuntu 的 Linux Node `v24.22.3` 和 pnpm `11.28.5`，在该副本根目录运行以下命令。全量依赖安装被前端文档预览的 SheetJS 下载超时阻断。过滤安装只排除该前端包，保留原锁文件及其余测试依赖。
+
+```bash
+pnpm install --frozen-lockfile --filter '!@deepseek-ai/dsh-client-ui-sidebar-documentpreview'
+pnpm run build:native-system
+pnpm exec vitest run --maxWorkers=3 \
+  packages/fs/fs-observation-policy/tests/policy.spec.ts \
+  packages/fs/tool-fs/tests packages/session/working-directory/tests \
+  packages/ssh/fs-ssh/tests/provider.spec.ts packages/ssh/subprocess-ssh/tests \
+  packages/ssh/sandbox-ssh/tests/provider.spec.ts packages/shell/tool-bash/tests \
+  packages/api/workspace-files/tests
+```
+
+构建宿主 `system.node` 后，默认并行度的一轮中 SSH PTY `shell-discovery` 用例等待终端输出超时。以上命令复跑的 47 个文件、1,017 个测试全部通过。PTY 结果仅作为上游基线证据。
+
+本地原生探针使用临时目录、DSH `LocalFileSystem`、`LocalSubprocessRuntime` 和真实工具注册表。保护链路用原生 `read` 记录版本，`bash` 更新文件后用 `edit` 修改仍然存在的文本，断言返回冲突且 Bash 写入内容仍在。映射链路按 [AC-005 设计](design.md#ac-005-原生触发与断言) 注入 `processPath` 拒绝，验证工具结果、`spawn` 调用计数和文件状态。该探针使用本地执行环境，不接触真实 OSS 或 gVisor。
+
 ## 阻塞与解锁条件
 
-1. 提供符合 DSH 基线 engines 的 Linux/WSL Node 工具链并完成目标套件复跑。
-2. 提供已批准的 gVisor 集群和 `RuntimeClass`，并验证 sandbox 失败关闭、路径隔离和受管进程清理。
-3. 提供非生产 OSS 测试凭证、隔离 bucket/prefix 和可清理策略。
-4. 完成 P0 Provider 装配和可复现部署，确认两个候选均保留 OSS `ctx.fs`。
-5. 在 `/sdd-design` 明确 `AC-005` 原生调用；若不存在，先修改 PRD 并取得批准。
-6. 运行同一 DSH profile 的 A/B 原生 AC 矩阵，完成整体设计审查，再分别审议两份 ADR。
+1. 明确审批候选验证计划、实验设计和任务，再编写候选 Provider 与部署配置。
+2. 确认目标测试集群的 gVisor `RuntimeClass`，以及非生产 OSS 工作区、受限凭证引用和清理范围。
+3. 装配两个保留 OSS `ctx.fs` 的候选，用同一 DSH 基线验证六项 AC、每次调用策略、旧写者与进程清理、故障语义和实际选路。
+4. 基于候选证据审议两份 ADR。生产设计和任务获批后，实现生产组合并重新完成 P0 原生验收。
 
 ## 审批结论
 
