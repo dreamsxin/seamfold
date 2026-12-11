@@ -23,7 +23,7 @@ DSH 子进程契约包含同步返回的普通进程句柄、stdio、异步启�
 在目标 Kubernetes、节点及 `RuntimeClass` 上用所选 DSH profile 验证：
 
 - 命令 `cwd` 与 `ctx.fs.processPath` 属于同一工作区；拒绝未映射路径及跨工作区读写。
-- 有限沙箱策略实际被传给执行 Provider。后端不可用时受限命令失败关闭，不执行用户命令。
+- 有限沙箱策略实际传到执行 Provider。以同一 gVisor 镜像验证完整强制、`read-only` 和 `workspace-write` 正负对照。仅能部分强制或 runner 不可用时，受限命令失败关闭，提供未启动证据。参见 [目标 Pod 的单次调用策略预检](../specs/001-shared-execution-world/design.md#gvisor-内的-dsh-单次调用策略)。
 - 通过 DSH 原生 Bash 工具验证普通 `spawn` 句柄、stdout/stderr、退出状态、调用取消和受管进程清理；即使 SSH 传输中断也不伪报已确认清理或自动重放。
 - 工作区数据持久性与读写可见性按 ADR-P0-001 验证，而不是以 SSH 连接成功、Pod 就绪或 PVC 挂载成功替代。
 - 执行环境按最小权限启动；向命令暴露的环境变量符合已批准的凭证清洗规则。

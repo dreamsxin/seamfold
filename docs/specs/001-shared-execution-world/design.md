@@ -69,6 +69,18 @@
 | OSS | 指定非生产区域、服务端点、桶和独占运行前缀。核对追加记录和内容对象允许的操作、桶的版本与保留设置、凭证范围、可用额度及到期时间。 | 只记录授权引用和范围，不读取或提交密钥值。运行身份不拥有清理权限，独立清理身份经审批后仅处理试验前缀。试验使用允许追加且未开启版本控制的专用桶。提交对象限于试验额度，并核对适用的保留与加密设置，避免依赖追加对象不支持的合规策略。 |
 | 证据 | 固定 DSH、Provider、helper 产物和 profile 摘要；以原生工具生成 schema 快照，登记实验编号和失败判定。 | 按候选记录同一原生用例版本、实际选路、OSS 请求 ID、提交结果和脱敏日志。原生工具 schema 以同一已启用能力的 DSH 基线为比较对象。 |
 
+### gVisor 内的 DSH 单次调用策略
+
+锁定的 DSH Linux `sandbox-local` 按 `bwrap`、Landlock 的顺序选择可用 runner。上游 POSIX SSH helper 同样装配这个本地 Provider。DSH 的 Landlock launcher 将缺失完整文件操作控制的旧 ABI 标为部分强制。gVisor 的 Linux amd64 兼容表当前将 Landlock 列为仅支持 ABI 1，实际集群镜像和平台仍需单独验证。[DSH 兼容性参考](../../reference/dsh-compatibility.md) · [gVisor 系统调用兼容表][gvisor-syscalls]。
+
+`TASK-003` 先验证所选 Kubernetes `RuntimeClass` 确实使用 gVisor，再在候选各自的执行端用同一镜像、安全上下文和合成工作区验证策略。A 从原生 `bash-sandbox` 验证。B 经实际 SSH helper 验证，记录远端选中的 runner。必须有完整强制的运行证据和以下正负对照，单凭某个 Provider 声明 `full` 不足以通过：
+
+- `workspace-write` 可写投影内测试文件，投影外测试文件保持原内容。
+- `read-only` 可读取同一份合成文件，拒绝修改或截断，并保持文件内容。
+- runner 不可用或只能部分强制时，拒绝受限调用，命令标记不出现。相同埋点下的正向对照须确实能观察命令启动。
+
+默认上游 runner 链无法满足时，记录实际拒绝或强制缺口，暂停对应候选。若需要兼容的执行适配器，保留 DSH 契约、工具 schema 和 gVisor 边界，先提交候选设计修订评审。只在已经验证完整强制的装配上进入 OSS 原生端到端实验。
+
 ## 4. 测试流程与证据
 
 每个候选使用同一 DSH 会话和原生 `read`、`write`、`edit`、`bash` 工具。每条用例从独立、已知状态开始；相邻调用紧接执行，不允许额外同步、刷新、重试或切换会话。记录 UTC 时间、调用 ID、DSH 构建/profile/schema 摘要、候选配置摘要、实际 Provider 路由、租户/工作区不透明 ID、路径映射、操作前后对象版本/摘要、结果码、进程退出与清理状态。不得记录文件敏感内容或 Secret。
@@ -107,3 +119,4 @@ Spike 设计和 `tasks.md` 需获批后才可创建测试资源或新增/修改 
 [oss-append]: https://www.alibabacloud.com/help/en/oss/developer-reference/appendobject
 [ossfs]: https://www.alibabacloud.com/help/en/oss/developer-reference/ossfs-2-0
 [gvisor-containerd]: https://gvisor.dev/docs/user_guide/containerd/quick_start/
+[gvisor-syscalls]: https://gvisor.dev/docs/user_guide/compatibility/linux/amd64/

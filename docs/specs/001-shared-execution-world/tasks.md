@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | `TASK-001` | 核对锁定 DSH 源码中的 Cordis profile、工具调用链、Provider seam、测试入口和 AC-004/005 未决点。**负责人：Backend Agent；复核：PM。** | 无 | 记录文件路径、调用链、已知事实与未知项；不修改 DSH 上游仓库。 | 完成（只读勘察） |
 | `TASK-002` | 建立受支持的本地验证工具链并复跑 DSH 相关契约测试。**负责人：QA Agent。** | `TASK-001` | 在独立 WSL Ubuntu 源码副本中以 Linux Node `v24.22.3`、pnpm `11.28.5` 构建宿主原生模块并复跑。限制 Vitest 并行度后的完整一轮为 47 个测试文件、1,017 个用例通过。[复现命令和初跑差异](verify-report.md#linux-基线复现)。 | 完成（上游基线） |
-| `TASK-003` | 选定或准备隔离 gVisor 集群，核实 `RuntimeClass`、可调度节点、网络策略和 namespace 配额。**负责人：Platform/DevOps。** | 任务审批；目标环境授权 | `kubectl get runtimeclass`、节点调度和沙箱策略的脱敏证据；清理与恢复演练。 | 阻塞：当前 Docker Desktop 无 RuntimeClass；`kubectl get runtimeclass` 为空 |
+| `TASK-003` | 选定或准备隔离 gVisor 集群，核实 `RuntimeClass`、可调度节点、网络策略和 namespace 配额。**负责人：Platform/DevOps。** | 任务审批；目标环境授权 | 记录 `RuntimeClass` 和节点实际运行时。在目标 Pod 分别确认 A/B 的 runner、完整强制、正负对照及失败关闭，见 [gVisor 内的 DSH 单次调用策略](design.md#gvisor-内的-dsh-单次调用策略)。 | 阻塞：当前 Docker Desktop 无 RuntimeClass；`kubectl get runtimeclass` 为空 |
 | `TASK-004` | 提供非生产 OSS 测试租户/凭证引用、独立 bucket/prefix 和可清理策略。**负责人：Platform/Storage。** | 任务审批；目标环境授权 | 凭证引用可用但值不进入报告；确认 A/B 使用隔离前缀和相同 OSS 一致性域。 | 阻塞：未确认测试资源/凭证 |
 | `TASK-005` | 准备共同 DSH profile、基线 schema 采集和原生工具调用脚本，固定 AC-004/005 的触发步骤与断言。**负责人：Backend Agent。** | `TASK-001`、支持的 Node/pnpm | 记录基线 Cordis profile、工具 schema、守卫来源和工作目录恢复入口。候选实际快照、OSS 版本传播及映射故障证据由 `TASK-008` 产出。 | 完成（公共能力配置、schema 快照和本地探针已归档，候选运行由 `TASK-008` 验证） |
 | `TASK-010` | 确认 A/B 共用的 OSS 提交机制。**负责人：Backend Agent 与 Platform/Storage。** | 实验设计及任务审批；`TASK-004` | 在同一个实际 OSS 后端证明同位置追加竞争只有一次提交，重建仍能读到最新确认结果，重复内容发布改变文件版本，响应丢失按原位置和操作 ID 核对。按 [提交与执行世代的判定](design.md#提交与执行世代的判定) 记录位置竞争、世代推进、应答缺失和重建证据。此任务可与 `TASK-003` 的集群预检并行。 | 待审批与测试资源 |
