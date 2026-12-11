@@ -37,36 +37,31 @@ export function assertProjectionSize(fileCount: number, bytes: number): void {
   }
 }
 
+/** Check the seed before the supervisor allows the command to start. */
+export function assertProjectionBaseline(projection: WorkspaceProjection, before: readonly ObservedProjectionFile[]): void {
+  indexBaseline(projection, before)
+}
+
 /** Derive publication effects after the supervisor verifies both captures and process cleanup. */
 export function projectionChanges(
   projection: WorkspaceProjection,
   before: readonly ObservedProjectionFile[],
   after: readonly ObservedProjectionFile[],
 ): ProjectionChange[] {
-  const previous = indexCapture(before)
+  const previous = indexBaseline(projection, before)
   const current = indexCapture(after)
-  const prefix = `${projection.revision.workspace}/`
-  if (projection.files.length !== previous.size) throw new Error('projection baseline file set differs from OSS')
-
   const changes: ProjectionChange[] = []
-  for (const file of projection.files) {
-    if (!file.key.startsWith(prefix)) throw new Error('projection file is outside the bound workspace')
-    const path = file.key.slice(prefix.length)
-    const seeded = previous.get(path)
-    if (!seeded || Buffer.compare(file.body, seeded.body) !== 0) {
-      throw new Error('projection baseline differs from OSS')
-    }
-    previous.delete(path)
+  for (const [path, { version, seeded }] of previous) {
     const observed = current.get(path)
     if (!observed) {
-      changes.push({ path, expected: file.version, body: null })
+      changes.push({ path, expected: version, body: null })
       continue
     }
     if (observed.device !== seeded.device || observed.ctimeNs < seeded.ctimeNs) {
       throw new Error('projection observation device or clock changed')
     }
     if (observed.inode !== seeded.inode || observed.ctimeNs !== seeded.ctimeNs || Buffer.compare(observed.body, seeded.body) !== 0) {
-      changes.push({ path, expected: file.version, body: new Uint8Array(observed.body) })
+      changes.push({ path, expected: version, body: new Uint8Array(observed.body) })
     }
     current.delete(path)
   }
@@ -74,6 +69,23 @@ export function projectionChanges(
     changes.push({ path, expected: null, body: new Uint8Array(file.body) })
   }
   return changes
+}
+
+function indexBaseline(projection: WorkspaceProjection, before: readonly ObservedProjectionFile[]) {
+  const captured = indexCapture(before)
+  const baseline = new Map<string, { version: string; seeded: ObservedProjectionFile }>()
+  const prefix = `${projection.revision.workspace}/`
+  if (projection.files.length !== captured.size) throw new Error('projection baseline file set differs from OSS')
+  for (const { key, body, version } of projection.files) {
+    if (!key.startsWith(prefix)) throw new Error('projection file is outside the bound workspace')
+    const path = key.slice(prefix.length)
+    const seeded = captured.get(path)
+    if (!seeded || baseline.has(path) || Buffer.compare(body, seeded.body) !== 0) {
+      throw new Error('projection baseline differs from OSS')
+    }
+    baseline.set(path, { version, seeded })
+  }
+  return baseline
 }
 
 function indexCapture(files: readonly ObservedProjectionFile[]): Map<string, ObservedProjectionFile> {

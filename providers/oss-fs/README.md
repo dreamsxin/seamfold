@@ -26,11 +26,11 @@ fixture=packages/fs/tool-fs/tests/seamfold-oss-fs
 mkdir -p "$fixture/src" "$fixture/tests"
 cp "$SEAMFOLD_REPO"/providers/oss-fs/src/*.ts "$fixture/src/"
 cp "$SEAMFOLD_REPO"/providers/oss-fs/tests/*.ts "$fixture/tests/"
-pnpm exec vitest run --maxWorkers=2 "$fixture/tests"
+pnpm exec vitest run --maxWorkers=2 "$fixture/tests/object-store.spec.ts" "$fixture/tests/native-tools.spec.ts"
 ```
 
 `@seamfold/provider-oss-fs/dsh-filesystem` registers the DSH `ctx.fs` service. Its injected `objectStore` and `workspaceExecution` services must be supplied by trusted deployment code. Filesystem targets use a workspace-scoped key. The execution binding must supply the expected absolute path before a mutation can proceed.
 
 ## Integration status
 
-The candidate has file and journal size limits of 8 MiB and 4 MiB respectively. It checks publication by reading the authoritative record. An unresolved publication leaves an authoritative reservation that blocks writes and generation changes across store instances. A trusted supervisor can append a cancellation after checking the old execution has quiesced. The projection change calculator validates that the pre-launch capture matches OSS and derives version-guarded effects from trusted node observations. It relies on the execution supervisor for mount identity, observation completeness, and confirmed process cleanup. The target profile, supervisor wiring, and real OSS validation remain part of P0.
+The candidate has file and journal size limits of 8 MiB and 4 MiB respectively. It checks publication by reading the authoritative record. An unresolved publication leaves an authoritative reservation that blocks writes and generation changes across store instances. A trusted supervisor can append a cancellation after checking the old execution has quiesced. The projection change calculator validates that the pre-launch capture matches OSS and derives version-guarded effects from trusted node observations. It relies on the execution supervisor for mount identity, observation completeness, and confirmed process cleanup. The candidate supervisor uses an authoritative execution claim, held until the runtime confirms quiescence and the store settles observed effects. Claim and release records use journal format 3, so the candidate rollout requires an isolated test prefix. The target profile, trusted runtime driver, and real OSS validation remain part of P0.

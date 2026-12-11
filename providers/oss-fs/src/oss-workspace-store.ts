@@ -20,14 +20,14 @@ interface Change {
 }
 
 interface RecordData {
-  format: 2
+  format: 2 | 3
   workspace: string
   position: number
   previous: string | null
   id: string
   at: number
   generation: number
-  phase: 'reserve' | 'publish' | 'cancel'
+  phase: 'reserve' | 'publish' | 'cancel' | 'claim-execution' | 'release-execution'
   changes: Change[]
 }
 
@@ -44,6 +44,7 @@ interface Snapshot {
   files: Map<string, StoredFile>
   records: Map<number, string>
   reservation?: { id: string; position: number }
+  executionId?: string
 }
 
 const encoder = new TextEncoder()
@@ -126,33 +127,52 @@ export class OssWorkspaceStore implements VersionedObjectStore {
     return this.serialize(async () => {
       const state = await this.writableSnapshot()
       if (state.generation !== expected) throw new ObjectStoreConflictError('execution generation changed')
+      if (state.executionId !== undefined) throw new ObjectStoreConflictError('workspace still has an active execution')
       return (await this.commit(state, expected + 1, [])).generation
     })
   }
 
+  /** Claim a workspace before the execution driver may allocate or start anything. */
+  claimExecution(generation: number, executionId: string): Promise<void> {
+    return this.serialize(async () => {
+      const state = await this.writableSnapshot()
+      this.assertExecution(state, generation, undefined)
+      await this.appendTransition(state, executionId, 'claim-execution')
+    })
+  }
+
+  /** Release a claim after the supervisor verifies cleanup and publication. */
+  releaseExecution(generation: number, executionId: string): Promise<void> {
+    return this.serialize(async () => {
+      const state = await this.writableSnapshot()
+      this.assertExecution(state, generation, executionId)
+      await this.appendTransition(state, executionId, 'release-execution')
+    })
+  }
+
+  /** Observe an outstanding claim from a fresh supervisor for controlled recovery. */
+  async activeExecution(): Promise<{ generation: number; executionId: string } | undefined> {
+    const { generation, executionId } = await this.snapshot()
+    if (executionId !== undefined) return { generation, executionId }
+  }
+
   /** Requires a supervisor to establish quiescence before abandoning the operation. */
-  abandonReservation(operationId: string): Promise<void> {
+  abandonReservation(operationId: string, executionId?: string): Promise<void> {
     return this.serialize(async () => {
       const state = await this.snapshot()
-      if (state.reservation?.id !== operationId) throw new ObjectStoreConflictError('reservation changed')
-      const record: RecordData = {
-        format: 2, workspace: this.workspace, position: state.position, previous: state.digest,
-        id: operationId, at: Date.now(), phase: 'cancel', generation: state.generation, changes: [],
+      if (state.reservation?.id !== operationId || state.executionId !== executionId) {
+        throw new ObjectStoreConflictError('reservation or execution ownership changed')
       }
-      const { body, digest } = serializeRecord(record)
-      if (record.position + body.byteLength > maxJournalBytes) throw new Error('P0 workspace journal exceeds the size limit')
-      this.apply(state, record, digest, body.byteLength)
-      await this.appendRecord(record, digest, body)
+      await this.appendTransition(state, operationId, 'cancel')
     })
   }
 
   /** Build a complete projection from one confirmed journal revision. */
-  readProjection(generation: number): Promise<WorkspaceProjection> {
+  readProjection(generation: number, executionId?: string): Promise<WorkspaceProjection> {
     return this.serialize(async () => {
       const state = await this.writableSnapshot()
-      if (generation < 1 || state.generation !== generation || state.digest === null) {
-        throw new ObjectStoreConflictError('execution generation changed')
-      }
+      this.assertExecution(state, generation, executionId)
+      if (state.digest === null) throw new Error('missing execution generation record')
       let totalBytes = 0
       for (const file of state.files.values()) totalBytes += file.content.bytes
       assertProjectionSize(state.files.size, totalBytes)
@@ -165,22 +185,22 @@ export class OssWorkspaceStore implements VersionedObjectStore {
   }
 
   /** Recheck the prepared projection before the supervisor permits a launch. */
-  assertProjectionCurrent(revision: ProjectionRevision): Promise<void> {
+  assertProjectionCurrent(revision: ProjectionRevision, executionId?: string): Promise<void> {
     const expected = { ...revision }
     return this.serialize(async () => {
       const state = await this.writableSnapshot()
-      if (expected.workspace !== this.workspace || expected.generation < 1 || state.generation !== expected.generation
-        || state.position !== expected.position || state.digest !== expected.digest) {
+      this.assertExecution(state, expected.generation, executionId)
+      if (expected.workspace !== this.workspace || state.position !== expected.position || state.digest !== expected.digest) {
         throw new ObjectStoreConflictError('execution projection revision changed')
       }
     })
   }
 
-  publishProjection(generation: number, effects: readonly ProjectionChange[]): Promise<void> {
+  publishProjection(generation: number, effects: readonly ProjectionChange[], executionId?: string): Promise<void> {
     const changes = effects.map(effect => ({ ...effect, body: effect.body === null ? null : new Uint8Array(effect.body) }))
     return this.serialize(async () => {
       const state = await this.writableSnapshot()
-      if (generation < 1 || state.generation !== generation) throw new ObjectStoreConflictError('execution generation changed')
+      this.assertExecution(state, generation, executionId)
       const paths = new Set<string>()
       for (const change of changes) {
         this.checkPath(change.path)
@@ -194,6 +214,37 @@ export class OssWorkspaceStore implements VersionedObjectStore {
       }
       if (prepared.length) await this.commit(state, generation, prepared)
     })
+  }
+
+  private assertExecution(state: Snapshot, generation: number, executionId: string | undefined): void {
+    if (generation < 1 || state.generation !== generation) throw new ObjectStoreConflictError('execution generation changed')
+    if (state.executionId !== executionId) throw new ObjectStoreConflictError('workspace execution ownership changed')
+  }
+
+  private async appendTransition(state: Snapshot, id: string, phase: 'cancel' | 'claim-execution' | 'release-execution'): Promise<void> {
+    const record: RecordData = {
+      format: phase === 'cancel' ? 2 : 3, workspace: this.workspace,
+      position: state.position, previous: state.digest, id, at: Date.now(), phase,
+      generation: state.generation, changes: [],
+    }
+    const { body, digest } = serializeRecord(record)
+    const owner = phase === 'release-execution' ? undefined : phase === 'claim-execution' ? id : state.executionId
+    this.assertJournalCapacity(record.position + body.byteLength, state.generation, owner)
+    this.apply(state, record, digest, body.byteLength)
+    await this.appendRecord(record, digest, body)
+  }
+
+  private assertJournalCapacity(endPosition: number, generation: number, executionId: string | undefined): void {
+    // Hold room for a bounded release record even when file tools fill the
+    // workspace journal during an execution.
+    if (executionId !== undefined) {
+      const release = serializeRecord({
+        format: 3, workspace: this.workspace, position: maxJournalBytes, previous: '0'.repeat(64),
+        id: executionId, at: Number.MAX_SAFE_INTEGER, phase: 'release-execution', generation, changes: [],
+      })
+      endPosition += release.body.byteLength
+    }
+    if (endPosition > maxJournalBytes) throw new Error('P0 workspace journal exceeds the size limit')
   }
 
   private serialize<T>(action: () => Promise<T>): Promise<T> {
@@ -259,7 +310,7 @@ export class OssWorkspaceStore implements VersionedObjectStore {
       previous: reserved.digest, generation, changes,
     }
     const published = serializeRecord(publication)
-    if (publication.position + published.body.byteLength > maxJournalBytes) throw new Error('P0 workspace journal exceeds the size limit')
+    this.assertJournalCapacity(publication.position + published.body.byteLength, state.generation, state.executionId)
     // Validate both transitions before persisting a reservation so malformed
     // effects cannot strand a pending operation in the journal.
     this.apply(state, reservation, reserved.digest, reserved.body.byteLength)
@@ -304,16 +355,29 @@ export class OssWorkspaceStore implements VersionedObjectStore {
 
   private apply(state: Snapshot, record: RecordData, digest: string, bytes: number): void {
     const { format, workspace, position, previous, id, at, phase, generation, changes } = record
-    if (format !== 2 || workspace !== this.workspace || position !== state.position || previous !== state.digest
+    const executionTransition = phase === 'claim-execution' || phase === 'release-execution'
+    if (format !== (executionTransition ? 3 : 2) || workspace !== this.workspace || position !== state.position || previous !== state.digest
       || typeof id !== 'string' || !idPattern.test(id) || !Number.isSafeInteger(at)
       || !Array.isArray(changes) || !Number.isSafeInteger(generation)) {
       throw new Error('invalid OSS journal record')
     }
-    if (phase === 'reserve') {
+    if (executionTransition) {
+      if (state.reservation || changes.length || generation !== state.generation || generation < 1) {
+        throw new Error('invalid OSS execution transition')
+      }
+      if (phase === 'claim-execution' && state.executionId === undefined) {
+        state.executionId = id
+      } else if (phase === 'release-execution' && state.executionId === id) {
+        delete state.executionId
+      } else {
+        throw new Error('invalid OSS execution ownership')
+      }
+    } else if (phase === 'reserve') {
       if (state.reservation || changes.length || generation !== state.generation) throw new Error('invalid OSS reservation')
       state.reservation = { id, position: position + bytes }
     } else if (phase === 'publish') {
-      if (state.reservation?.id !== id || (changes.length ? generation !== state.generation : generation !== state.generation + 1)) {
+      const expectedGeneration = changes.length ? state.generation : state.generation + 1
+      if (state.reservation?.id !== id || generation !== expectedGeneration || (!changes.length && state.executionId !== undefined)) {
         throw new Error('invalid OSS publication')
       }
       this.applyChanges(state, record)

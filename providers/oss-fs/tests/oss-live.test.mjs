@@ -121,3 +121,22 @@ test('an unresolved real OSS reservation blocks projection and fencing until rec
   }]), ObjectStoreConflictError)
   assert.deepEqual((await successor.readProjection(2)).files, [original])
 })
+
+test('independent OSS clients serialize and recover a workspace execution claim', async () => {
+  const scopedWorkspace = `${workspace}/execution`
+  const first = new OssWorkspaceStore(client(), scopedWorkspace)
+  const second = new OssWorkspaceStore(client(), scopedWorkspace)
+  const generation = await first.advanceGeneration(0)
+  const ids = [randomUUID(), randomUUID()]
+  const claims = await Promise.allSettled([
+    first.claimExecution(generation, ids[0]), second.claimExecution(generation, ids[1]),
+  ])
+  assert.equal(claims.filter(({ status }) => status === 'fulfilled').length, 1)
+  const owner = ids[claims[0].status === 'fulfilled' ? 0 : 1]
+  const restarted = new OssWorkspaceStore(client(), scopedWorkspace)
+  assert.deepEqual(await restarted.activeExecution(), { generation, executionId: owner })
+  await assert.rejects(restarted.advanceGeneration(generation), ObjectStoreConflictError)
+  await restarted.releaseExecution(generation, owner)
+  assert.equal(await first.activeExecution(), undefined)
+  assert.equal(await first.advanceGeneration(generation), generation + 1)
+})
