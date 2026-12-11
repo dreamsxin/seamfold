@@ -90,9 +90,35 @@ kubectl --context docker-desktop -n seamfold-p0-write-probe-20261211 \
 
 `TASK-011` 的变更计算接收受信任节点观察，逐项验证初始清单匹配 OSS。测试将同字节重写、创建、删除与未修改对照生成的效果交给实际候选存储。新版本拒绝旧写入，未改路径保留版本。异常用例拒绝错误初始内容、重复或越界路径、设备变化和时钟回退。存储测试覆盖的是观察到发布的本地接口，主管仍须把真实 Pod 采集和退出证据接入。
 
-`TASK-012` 以独立存储实例竞争同一日志位置，确认仅一个主管占用成功，重建后仍拒绝另一次执行或世代变更。合成驱动证明种子不匹配或提交已变更会在执行前拒绝。确认进程清理后才采集并发布，非零退出和取消也验证可确认的文件效果。只读违规、无法确认清理或未决发布会保留占用。另测日志容量临界处预留释放空间。锁定 Linux Node `v24.22.3` 上复跑 18 项本地契约及严格 TypeScript 检查，均通过。该轮驱动由测试提供，实际 gVisor Pod 终止和节点采集仍待接入。
+`TASK-012` 以独立存储实例竞争同一日志位置，确认仅一个主管占用成功，重建后仍拒绝另一次执行或世代变更。合成驱动证明种子不匹配或提交已变更会在执行前拒绝。确认进程清理后才采集并发布，非零退出和取消也验证可确认的文件效果。只读违规、无法确认清理或未决发布会保留占用。另测日志容量临界处预留释放空间。锁定 Linux Node `v24.22.3` 上复跑 18 项本地契约及严格 TypeScript 检查，均通过。该轮使用合成驱动。[真实 Pod 对照](#真实-gvisor-pod-与主管联调)另行验证退出和受信任采集。
 
 本地 DSH `ctx.fs` 候选也已装配并通过两个测试文件、10 项测试。原生工具用例将 DSH `read`、`write`、`edit` 和观察策略接到候选存储。覆盖首次写、读取、外部更新后旧 `edit` 拒绝、重新观察后的成功编辑，以及执行绑定失效时禁止发布。用例使用内存 OSS 传输，未在 gVisor 内由候选 `bash` 写入。[复现命令](../../../providers/oss-fs/README.md#dsh-contract-tests)。
+
+## 真实 gVisor Pod 与主管联调
+
+`TASK-013` 在 `docker-desktop` 使用 `gvisor`、containerd `v2.3.1` 和隔离命名空间。每次调用创建独立 Pod，由部署者通过节点访问读取本次投影，命令容器只读控制卷。核对 Pod UID、`runsc` 状态、命令镜像和容器内有效挂载后，主管才放行命令。命令容器退出后由 keeper 保留投影卷。退出证据来自 CRI 的 `CONTAINER_EXITED`、containerd 的命令任务缺失及 `runsc state` 的容器状态文件缺失。正对照同时确认 keeper 任务仍处于 `RUNNING`。
+
+| 固定命令 | 实际结果 |
+| --- | --- |
+| 可写 Pod 修改文件、启动输出确认标记的后台子进程，主进程返回 `7` | 清理门禁通过后采集同一卷，主管完成候选存储发布。调用返回 `7`，读取立即得到新字节、新版本。 |
+| 只读 Pod 读取已发布文件后尝试覆盖 | 读取成功，覆盖被挂载阻断。主管通过检查并保留原版本。 |
+| 命令写入后阻塞，收到调用取消 | 主管使用独立清理信号停止命令容器，确认退出后发布可见写入，返回取消并释放执行占用。 |
+| 命令创建符号链接并写入候选新内容 | 节点采集拒绝符号链接。存储保留上一版，执行占用保留供核对。实验命名空间随后按归属清理。 |
+
+[主管夹具](fixtures/p0-gvisor-supervisor.live.mjs)和[节点采集器](fixtures/p0-volume-observer_linux.go)覆盖 Docker Desktop 的本地部署者路径。执行时须提前导入 `docker.io/library/alpine:3` 到目标节点的 `k8s.io` 镜像空间。本次镜像配置 ID 为 `sha256:444018b91268b305464e953ed17c2a36d0ef10f23f4a621e1f12a922272a73cd`。复现时在仓库根目录通过 PowerShell 构建 Linux 节点采集器。试验用 Go `1.27.3` 构建，Windows Node `24.22.1` 运行。下例使用 Docker Desktop 节点能读到的 D 盘路径。
+
+```powershell
+$fixture = 'docs/specs/001-shared-execution-world/fixtures'
+$buildDir = 'D:\seamfold-p0-driver-20261211'
+New-Item -ItemType Directory -Force $buildDir | Out-Null
+$env:GOOS = 'linux'
+$env:GOARCH = 'amd64'
+$env:CGO_ENABLED = '0'
+go build -trimpath -buildvcs=false -o "$buildDir\observer" "$fixture/p0-volume-observer_linux.go"
+node "$fixture/p0-gvisor-supervisor.live.mjs" "$buildDir\observer"
+```
+
+四个对照使用内存 OSS 传输、固定命令和本机节点访问。独立命名空间的测试资源及节点上的临时采集器已清理。DSH 原生工具和 SSH helper 尚未连接此驱动。持久 OSS、候选实际出站许可和集群部署凭据均需要在后续候选验收中单独验证。
 
 ## Linux 基线复现
 
