@@ -17,6 +17,7 @@
 - 两个候选从同一 DSH Cordis profile 复制，只变更 Provider 绑定和必要的候选参数：
   - **A：** OSS `ctx.fs` + 目标执行容器内受限的 `ctx.subprocess`/`ctx.sandbox`。
   - **B：** OSS `ctx.fs` + POSIX SSH `ctx.subprocess`/`ctx.sandbox`，仅在远端执行端与 OSS Provider 访问同一权威工作区时有效。不得以 `dsh-fs-ssh` 替换 OSS `ctx.fs`。
+- 公共能力基线以 `workspace-write` 模式装配上游 `sandbox-policy`、`bash-sandbox`、`fs-observation-policy`、`tool-fs` 和 `tool-bash`。候选保留相同的原生工具配置与能力声明。`tool-fs` 设置 `readImage: false` 和 `applyPatch: false`，`tool-bash` 关闭后台执行和超时转后台。`sandbox_permissions` 和 `justification` 按原生工作区写入配置生成，升级请求仍经过审批。工具定义由 DSH 原生会话生成，见 [基线 schema 快照](fixtures/seamfold-p0-tool-schemas.json)。候选的实际 Provider、执行策略与配置摘要随验收记录。
 - 上游 base profile 默认禁用 `dsh-fs-observation-policy`。AC-004 实验必须确认观察值如何进入 Provider 条件写入并由实际原子版本检查执行；只启用策略不算通过。
 
 ### 两个候选共用的 OSS 提交机制（待验证）

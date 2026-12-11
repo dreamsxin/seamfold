@@ -49,6 +49,19 @@ pnpm exec vitest run --maxWorkers=3 \
 
 本地原生探针使用临时目录、DSH `LocalFileSystem`、`LocalSubprocessRuntime` 和真实工具注册表。保护链路用原生 `read` 记录版本，`bash` 更新文件后用 `edit` 修改仍然存在的文本，断言返回冲突且 Bash 写入内容仍在。映射链路按 [AC-005 设计](design.md#ac-005-原生触发与断言) 注入 `processPath` 拒绝，验证工具结果、`spawn` 调用计数和文件状态。该探针使用本地执行环境，不接触真实 OSS 或 gVisor。
 
+### 原生工具探针与 schema 快照
+
+[探针](fixtures/seamfold-p0-local-probe.spec.ts) 与 [schema 快照](fixtures/seamfold-p0-tool-schemas.json) 共用锁定的 DSH 版本。完成上述依赖安装和宿主原生模块构建后，在 Bash 中从独立 DSH 源码副本的根目录运行。`SEAMFOLD_REPO` 指向 Seamfold 的检出目录。
+
+```bash
+fixture_dir="$SEAMFOLD_REPO/docs/specs/001-shared-execution-world/fixtures"
+cp "$fixture_dir/seamfold-p0-local-probe.spec.ts" \
+   "$fixture_dir/seamfold-p0-tool-schemas.json" packages/shell/tool-bash/tests/
+pnpm exec vitest run packages/shell/tool-bash/tests/seamfold-p0-local-probe.spec.ts
+```
+
+两个用例分别验证原生调用链与会话作用域中的 schema。schema 用例用上游沙箱文件 Provider 与 Bash executor 注册原生工具，比较 `read`、`write`、`edit`、`bash` 的完整定义。调用链用例用临时目录和上游本地执行器运行合成命令。候选验收还须采集实际装配的 schema、OSS 写入与沙箱证据。
+
 ## 阻塞与解锁条件
 
 1. 明确审批候选验证计划、实验设计和任务，再编写候选 Provider 与部署配置。
