@@ -69,7 +69,7 @@ export interface ProjectionChange {
 export class OssWorkspaceStore implements VersionedObjectStore {
   private readonly journal: string
   private readonly contents: string
-  private pending?: RecordData
+  private pending: RecordData | undefined
   private readonly objects: WorkspaceObjects
   private readonly workspace: string
   private queue: Promise<unknown> = Promise.resolve()

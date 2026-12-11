@@ -18,13 +18,13 @@
 | `REQ-003` | `bash` 创建后原生 `read` 读到内容 | 尚无 P0 Provider 装配、OSS 测试工作区或原生端到端日志 | 未验证 |
 | `REQ-004` | 旧观察的 `edit` 返回 `FS_STALE_VERSION` 且保留 Bash 写入 | 本地原生 `read → bash → edit` 返回 `FS_STALE_VERSION`，并保留 Bash 的写入。候选 OSS 版本传播待验证 | 未验证 |
 | `REQ-005` | 无法映射路径在 shell 启动前返回可区分错误 | 本地原生 `bash` 进入工作目录恢复时，注入的 `processPath` 拒绝以 `FS_PERMISSION_DENIED` 返回，无 `spawn` 调用、目录变更或标记文件。候选的实际执行映射待验证 | 未验证 |
-| `REQ-006` | 原生 schema 兼容、实际 Provider 路由同一工作区、无租户字段 | 已完成静态调用链勘察；无实际 Seamfold 装配和运行路由证据 | 未验证 |
+| `REQ-006` | 原生 schema 兼容、实际 Provider 路由同一工作区、无租户字段 | 本地装配已接入 Seamfold `ctx.fs`、观察策略与原生文件工具。目标 profile 的实际双 Provider 选路仍待验证 | 未验证 |
 
 ## 已执行检查
 
 - Seamfold：`python scripts/check_docs.py` 通过。
 - Seamfold：`git diff --check` — 通过。
-- `providers/oss-fs`：版本化对象存储 seam 的创建、条件替换、旧版本拒绝、更新保留和路径越界冒烟检查 — 通过；尚未接入 DSH `FileSystem` 或真实 OSS。
+- `providers/oss-fs`：版本化对象存储 seam 的创建、条件替换、旧版本拒绝、更新保留和路径越界冒烟检查 — 通过；上层 DSH 绑定已通过本地测试，真实 OSS 仍待验证。
 - DSH 基线提交：`da0d9842537f4ce472691d53ad9467eaa5a0b0a8` — 本地 checkout 匹配。
 - DSH `fs-observation-policy` 单文件测试：`24/24` 通过（Node `v24.22.3`）。
 - DSH Windows 目标套件：SSH 文件 Provider 的路径/字节写测试出现 6 个平台相关失败；Bash 环境套件因 `@deepseek-ai/dsh-environment` 构建入口不可解析未运行。不能将此结果作为 P0 验收通过。
@@ -34,6 +34,8 @@
 ## OSS 候选存储实现进度
 
 已实现 `OssWorkspaceStore` 和 `AliOssWorkspaceObjects`。本地 `npm --prefix providers/oss-fs test` 覆盖重建、同字节重写、条件写入竞争、旧世代拒绝、应答核对、待核对状态和损坏检测，共 7 项通过。测试端使用内存传输和受控 SDK 替身。仓库附 `test:oss` 合成数据实验入口，尚缺获准的非生产 OSS 配置。未决状态目前仅在服务实例内阻断后续写入，跨进程恢复前仍需持久化未决记录和接替控制。
+
+本地 DSH `ctx.fs` 候选也已装配并通过两个测试文件、10 项测试。原生工具用例将 DSH `read`、`write`、`edit` 和观察策略接到候选存储。覆盖首次写、读取、外部更新后旧 `edit` 拒绝、重新观察后的成功编辑，以及执行绑定失效时禁止发布。用例使用内存 OSS 传输，未在 gVisor 内由候选 `bash` 写入。[复现命令](../../../providers/oss-fs/README.md#dsh-contract-tests)。
 
 ## Linux 基线复现
 

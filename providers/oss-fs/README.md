@@ -17,6 +17,20 @@ The local contract tests use a memory transport and a fake OSS SDK client. For t
 
 The live probe creates synthetic objects under a unique prefix and prints that prefix for approved cleanup. A simulator and a successful SDK call provide narrower evidence than the native DSH/gVisor acceptance matrix.
 
+## DSH contract tests
+
+Use the independent DSH checkout and build described in the [verification report](../../docs/specs/001-shared-execution-world/verify-report.md#linux-基线复现). From that checkout, set `SEAMFOLD_REPO` to this repository and run:
+
+```sh
+fixture=packages/fs/tool-fs/tests/seamfold-oss-fs
+mkdir -p "$fixture/src" "$fixture/tests"
+cp "$SEAMFOLD_REPO"/providers/oss-fs/src/*.ts "$fixture/src/"
+cp "$SEAMFOLD_REPO"/providers/oss-fs/tests/*.ts "$fixture/tests/"
+pnpm exec vitest run --maxWorkers=2 "$fixture/tests"
+```
+
+`@seamfold/provider-oss-fs/dsh-filesystem` registers the DSH `ctx.fs` service. Its injected `objectStore` and `workspaceExecution` services must be supplied by trusted deployment code. Filesystem targets use a workspace-scoped key. The execution binding must supply the expected absolute path before a mutation can proceed.
+
 ## Integration status
 
-The candidate has file and journal size limits of 8 MiB and 4 MiB respectively. It checks publication by reading the authoritative record. An unresolved acknowledgement blocks writes and generation changes on that store instance. Durable tracking of unresolved operations across supervisor restarts, DSH `FileSystem` binding, execution projection, and gVisor deployment remain part of P0.
+The candidate has file and journal size limits of 8 MiB and 4 MiB respectively. It checks publication by reading the authoritative record. An unresolved acknowledgement blocks writes and generation changes on that store instance. Durable tracking of unresolved operations across supervisor restarts, DSH binding in the target profile, execution projection, and gVisor deployment remain part of P0.

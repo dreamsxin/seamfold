@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { joinWorkspacePath } from './path.ts'
 
 export type ObjectVersion = string
@@ -55,7 +55,7 @@ export class InMemoryVersionedObjectStore implements VersionedObjectStore {
     const next: VersionedObject = {
       key,
       body: new Uint8Array(body),
-      version: versionOf(body),
+      version: randomUUID(),
       updatedAt: Date.now(),
     }
     this.objects.set(key, next)
@@ -93,10 +93,6 @@ function assertExpectedVersion(current: VersionedObject | undefined, expected: O
     return
   }
   if (current?.version !== expected) throw new ObjectStoreConflictError()
-}
-
-function versionOf(body: Uint8Array): ObjectVersion {
-  return createHash('sha256').update(body).digest('hex')
 }
 
 function cloneObject(object: VersionedObject): VersionedObject {

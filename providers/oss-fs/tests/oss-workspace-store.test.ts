@@ -3,38 +3,14 @@ import { Buffer } from 'node:buffer'
 import { test } from 'node:test'
 import { OssWorkspaceStore, WorkspaceCommitUnknown } from '../src/oss-workspace-store.ts'
 import { ObjectStoreConflictError } from '../src/object-store.ts'
-import { AliOssWorkspaceObjects, AppendPositionConflict, type AliOssClient, type WorkspaceObjects } from '../src/workspace-objects.ts'
+import { AliOssWorkspaceObjects, AppendPositionConflict, type AliOssClient } from '../src/workspace-objects.ts'
+
+import { MemoryObjects } from './memory-objects.ts'
 
 const workspace = 'tenant-a/run-p0'
 const key = `${workspace}/a.txt`
 const other = `${workspace}/other.txt`
 const bytes = (text: string) => new TextEncoder().encode(text)
-
-class MemoryObjects implements WorkspaceObjects {
-  readonly values = new Map<string, Uint8Array>()
-  onAppend?: (commit: () => void) => Promise<void>
-
-  async read(key: string, maxBytes: number): Promise<Uint8Array | undefined> {
-    const body = this.values.get(key)
-    if (body && body.byteLength > maxBytes) throw new Error('read limit')
-    return body?.slice()
-  }
-
-  async create(key: string, body: Uint8Array): Promise<void> {
-    if (this.values.has(key)) throw new Error('duplicate object key')
-    this.values.set(key, body.slice())
-  }
-
-  async append(key: string, position: number, body: Uint8Array): Promise<void> {
-    const commit = () => {
-      const journal = this.values.get(key) ?? new Uint8Array()
-      if (position !== journal.length) throw new AppendPositionConflict()
-      this.values.set(key, Buffer.concat([journal, body]))
-    }
-    if (this.onAppend) await this.onAppend(commit)
-    else commit()
-  }
-}
 
 test('restores data and exact file guards from OSS records', async () => {
   const objects = new MemoryObjects()
@@ -72,8 +48,8 @@ test('only one writer commits at a shared position', async () => {
   const losers = race.filter(result => result.status === 'rejected')
   assert.equal(winners.length, 1)
   assert.equal(losers.length, 1)
-  assert.ok(losers[0].reason instanceof ObjectStoreConflictError)
-  assert.deepEqual(await a.get(key), winners[0].value)
+  assert.ok(losers[0]?.reason instanceof ObjectStoreConflictError)
+  assert.deepEqual(await a.get(key), winners[0]?.value)
 })
 
 test('promotion fences an in-flight old projection and preserves earlier confirmed effects', async () => {
@@ -147,7 +123,7 @@ test('maps OSS positions, bounds reads and preserves unexpected errors', async (
   const client: AliOssClient = {
     options: { retryMax: 0 },
     async get(_key, options) {
-      assert.ok(options.headers.Range.startsWith('bytes=0-'))
+      assert.match(options.headers.Range ?? '', /^bytes=0-/)
       return ok
     },
     async head() { return { res: { status: 200, headers: { 'content-length': 0 } } } },
