@@ -60,7 +60,9 @@ erDiagram
 | --- | --- |
 | `tenant_skills`、`tenant_skill_versions` | 租户内 Skill 名称唯一。版本引用租户制品、可见性、版本号、内容摘要、校验和发布状态。发布版本内容不可变，撤销单独登记。 |
 | `platform_releases`、`tenant_plugin_settings` | 平台制品保存种类、版本、签名状态、摘要、DSH 兼容范围和发布状态。租户设置引用获准插件版本，记录配置版本与生效状态。敏感配置保存凭证引用。 |
-| `runtime_profile_versions`、`session_skill_pins` | 会话引用不可变 profile 版本及 Skill 版本集合，记录来源和摘要。按实际启用的版本计算生效状态；首次加载及恢复均重新检查撤销和内容归属。 |
+| `provider_manifests`、`provider_config_versions` | 注册 DSH seam 标识、协议版本、能力、实现版本、配置 schema、兼容范围、健康检查、依赖和摘要。配置版本不可变，敏感项只保存 Secret 引用。每个 Provider 必须通过对应 DSH seam 契约验证。 |
+| `provider_bindings`、`runtime_profile_versions` | 版本化绑定记录组件、seam、配置档位、Provider 实例和激活范围；runtime profile 固定一组兼容的 Provider 绑定。会话和工作区租约固定其 profile 修订，保留实际装配 manifest 摘要供恢复与审计。切换修订以新请求生效，旧会话自然排空，不强制重启或迁移正在进行的工作。 |
+| `session_skill_pins` | 会话引用不可变 Skill 版本集合，记录来源和摘要。首次加载及恢复均重新检查撤销和内容归属。 |
 | `artifact_objects`、`secret_refs` | 对象归属、位置、摘要、校验、生命周期。团队对象按复合键校验。平台制品的跨租户可用性通过显式目录发布授予。密钥保存在秘密管理服务。 |
 | `mcp_connections`、`mcp_tool_policies` | P1 存租户连接归属、健康状态与来源引用。P2 记录工具范围、策略版本与凭证引用。列表及调用从同一版本策略判定。 |
 
@@ -72,6 +74,7 @@ erDiagram
 | `idempotency_records` | 唯一键为 `(audience, scope_id, actor_id, action_key, client_key)`，`scope_id` 取租户或明确的平台作用域，始终非空。保存规范化请求摘要和结果引用。同键同内容返回记录，同键异内容返回 `409`。每次重放重新校验当前授权。 |
 | `resource_approval_requests`、`resource_approval_decisions` | 申请绑定操作、租户、目标版本、操作摘要、审批范围及截止时间。决定引用唯一申请，在事务内结算。需要独立审批时检查发起人与答复者分离。执行前复核授权与目标版本。 |
 | `dsh_approval_projections` | 按 `(tenant_id, session_id, native_request_id)` 投影当前 turn 的请求及结算，保存写者世代、公开摘要和当前状态。答复经既有 DSH seam 提交，`approval/decided` 确认结果。运行中的重复请求只进入一次答复流程，投递后的未知结果先核对 DSH 事件。turn 关闭或世代变更后旧请求失效。 |
+| `provider_switch_operations` | 关联 `operation_id`、seam、目标范围、旧/新 binding revision、预检结果、灰度状态、排空游标、激活修订、失败阶段和可用回退点；禁止凭证明文及租户内容进入运营投影。 |
 | `operation_dispatch`、`audit_events` | 分发记录保存逻辑操作、尝试和接纳结果，供控制器重试及对账。审计事件追加记录发起者、作用域、动作、决定、`request_id`、操作引用和时间。公开摘要按入口投影。 |
 
 操作创建、幂等记录和相关审计一起提交。可执行操作在进入 `queued` 的同一事务写入分发记录。审批前处于 `pending_approval`，批准且复核通过后才排队。`202` 表示申请已接纳，Provider 确认后状态才进入 `succeeded`。对可能已经产生副作用且结果未知的调用，进入 `needs_reconciliation`，保留操作引用与核对结果。平台和团队审计查询按入口、资源与动作权限过滤，租户内容和敏感参数留在专用服务。
@@ -83,7 +86,7 @@ erDiagram
 | 投影 | 返回范围 |
 | --- | --- |
 | 团队 `/context`、`/workspaces`、`/sessions` | 当前组织、作用域版本、有效权限及已授权的工作区和会话状态；通过团队会话网关打开 DSH。 |
-| 平台 `/tenants`、`/capacity`、`/incidents` | 租户治理状态、分池容量与更新时间、公开诊断摘要；租户内容由团队资源权限和专用服务控制。 |
+| 平台 `/tenants`、`/capacity`、`/incidents`、`/providers`、`/provider-bindings` | 租户治理、分池容量、Provider manifest/健康状态及配置修订摘要；凭证和租户内容不进入平台运营投影。 |
 | 两端 `/approvals`、`/operations`、`/audit-events` | 按入口和资源授权返回摘要、状态、时间和可用动作。详情、列表、计数和游标使用同一作用域。 |
 
 索引优先覆盖 `(tenant_id, state, updated_at, id)` 的队列与资源列表、事件主键和 `(tenant_id, created_at, id)` 的审计查询。队列和操作引用使用明确的事务或唯一约束。留存时长、审计归档、对象清理与数据删除流程在容量及合规需求确认后写入功能规格。

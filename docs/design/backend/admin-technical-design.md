@@ -32,6 +32,10 @@ flowchart LR
 
 仓库目录、模块归属和建立顺序统一见 [项目目录规划](../project-layout.md)。`control-plane/cmd/api/`、`cmd/worker/` 和 `cmd/migrate/` 分别装配 API、Worker 和独立迁移任务。两套后台按各自的 OpenAPI 契约构建。
 
+所有控制面 Provider 都通过对应的 DSH seam 适配器注册。API、Worker、会话网关、MCP 网关和制品服务只依赖 Service Definition，不直接依赖 PostgreSQL、OSS、Kubernetes、OIDC 或第三方 SDK。每个实现发布协议版本、能力 manifest、配置 schema、健康检查和兼容范围，启动时校验必需绑定；配置错误或协议不兼容时拒绝接流量。
+
+后台切换 Provider 采用控制面配置修订和异步操作，不修改两份 OpenAPI、前端构建产物、DSH 工具 schema 或 Consumer 代码。平台后台负责注册、预检、发布、灰度、激活和回退，团队后台只能选择平台已发布且授权的档位。通过预检后采用新旧实例并行的滚动激活；新实例通过健康门槛后承接新请求，运行中的 DSH turn、写者租约和执行进程继续使用旧绑定并自然完成排空，因此切换不要求用户停止或重建当前工作。控制面保存旧绑定、新绑定、Provider manifest 摘要、当前阶段和回退点，并在实例上报实际 manifest 后才认为切换生效。只有无法无中断迁移的重大契约升级才需要显式维护窗口和审批，不能静默切换。
+
 HTTP 层负责解析请求、调用应用能力并映射 DTO。业务模块定义各自的契约、事务范围与授权规则，具体 OIDC、存储、Kubernetes 或 DSH 接入由实现方承担。通知、数据库与 SDK 依赖在应用启动时装配。DSH Agent loop、`SessionEvent`、`ctx.skills` 和 `ctx.approval` 由原生 DSH 承载，控制面提供 SaaS 授权、分配与存储能力。职责见 [能力 Seam 设计](capability-seams.md) 和 [DSH 原生运行与恢复](agent-orchestration.md)。
 
 ## API 基路径、身份和数据范围

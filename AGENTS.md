@@ -4,7 +4,7 @@
 
 Seamfold 是面向 DSH 兼容 Agent 的 Kubernetes 原生多租户运行时。OSS `ctx.fs` 和沙箱 `ctx.subprocess` 两个 Provider 定义同一个执行世界。`read` 读到的工作区文件，`bash` 必须能在同一租户的沙箱中打开。保留现有模型侧工具及其 schema。
 
-运行时和 SaaS 平台均沿用 DSH 的能力 seam 设计。复用 DSH 原生契约，由部署配置装配 Provider。平台能力明确 Service Definition、Service Provider 和 Consumer，Consumer 通过契约调用。参考 [能力 Seam 设计](docs/design/backend/capability-seams.md)。
+运行时和 SaaS 平台均沿用 DSH 的能力 seam 设计。**所有 Provider（包括平台服务适配器）都必须符合对应的 DSH seam 协议**，非 DSH 系统只能通过适配器接入。由部署配置装配 Provider，后台切换只更改服务端绑定，不改变 Consumer、工具 schema 或前端 API。平台能力明确 Service Definition、Service Provider 和 Consumer，Consumer 通过契约调用。参考 [能力 Seam 设计](docs/design/backend/capability-seams.md)。
 
 架构和路线图见 [README.md](README.md)，许可证见 [LICENSE](LICENSE)。接口名称沿用 DSH 的大小写，例如 `processPath`。以下是仓库目录约定，按功能逐步建立。完整目录、模块边界和建立顺序见 [项目目录规划](docs/design/project-layout.md)。
 
@@ -41,7 +41,7 @@ P0 面向 OSS 工作区与 gVisor 沙箱。P1 的在线工作区方案须通过�
 
 在 `docs/specs/<NNN>-<slug>/design.md` 中记录以下内容，并在实现前取得审批。SaaS 功能在产品规格与技术方案获批后，先评审适用的 API 接口和数据库设计，再进入 `/sdd-tasks`。联审内容见 [SaaS 开工前的 API 与数据库设计](docs/design/implementation-plan.md#saas-design-gate)。
 
-- **能力边界**。列明受影响的 DSH 或平台契约、Provider、Consumer 和装配位置。记录对实际调用路径、授权和失败行为的影响。
+- **能力边界与装配**。列明受影响的 DSH seam 协议、Provider、Consumer 和组件装配入口。新增实现必须提供协议 manifest、兼容范围、依赖和配置校验。设计须说明实际选路、后台无障碍切换、状态调用的边界排空、回退方式及验证证据。可参照 [统一 Provider 协议](docs/design/backend/capability-seams.md#dsh-provider-protocol) 和 [各组件的 Provider 装配](docs/design/backend/capability-seams.md#各组件的-provider-装配)。
 - **执行世界**。说明对象键、虚拟路径和沙箱挂载路径之间的映射，验证 `processPath` 与 `spawn` 的工作目录指向同一工作区。无法提供沙箱可达路径时，定义明确的错误。
 - **契约测试**。按锁定的 DSH 源码版本逐项列出 `ctx.fs` 的抽象方法和所需的基类能力，列明覆盖用例及限制。单独说明 `processPath`、实际调用选路、适用的单次调用策略，以及子进程句柄、stdio、退出和受管进程清理。参考 [DSH 兼容性参考](docs/reference/dsh-compatibility.md)。
 - **并发与失败**。定义版本守卫的来源、`writeText` 和 `editText` 的条件写入及错误，确保 `spawn` 同步返回句柄并可异步完成远程启动。分别定义命令退出、受管进程清理和失联时无法确认的结果。
@@ -68,6 +68,7 @@ P0 面向 OSS 工作区与 gVisor 沙箱。P1 的在线工作区方案须通过�
 4. **验收失败阻断合并**。只有获批的技术债 ADR 才能豁免明确列出的非安全验收项。报告须保留失败结果，引用 ADR 并记录补救计划。安全门禁和失败的 CI 检查禁止豁免。
 5. **control-plane 独立部署**。多租户、配额和 MCP 网关管理由独立的 Deployment 承担，DSH 实例通过 API 消费。
 6. **破坏性操作要求独立审批**。删除 Sandbox、清空 OSS 前缀和吊销凭证须通过独立审批 seam。参数校验仍需执行。
+7. **Provider 协议与切换不可绕过**。所有 Provider 必须通过 DSH seam 契约、manifest 和兼容性测试。后台切换不得要求 Consumer、模型工具 schema 或前端 API 改动；有状态调用必须在安全边界排空或按已批准迁移协议切换。
 
 发生冲突时，优先级为安全、执行世界一致性、可测试性、简洁性。
 
@@ -84,9 +85,15 @@ P0 面向 OSS 工作区与 gVisor 沙箱。P1 的在线工作区方案须通过�
 
 ## 7. 验证与合并
 
-当前仓库尚无构建、测试或 CI 配置。文档变更须预览 Markdown、核对相对链接并运行 `git diff --check`。引入可运行模块时，在同一 PR 中记录构建、测试和本地运行命令，并接入适用的 CI 门禁。部署示例 `kubectl apply -k deploy/control-plane` 需要相应 manifests 和 Kubernetes 集群。
+仓库文档检查由 `python scripts/check_docs.py` 自动执行，并在每个 Pull Request 的 GitHub Actions 中运行。脚本校验 Markdown 文件的相对链接、锚点、尾随空格和结尾换行；文档变更提交前本地运行该命令及 `git diff --check`。自动检查不能替代内容审查：文档须逐项对照已批准的意图、PRD、设计、ADR 和实施路线，确认没有相互矛盾、越权或未经批准的决策。纯文档变更也要完成 Markdown 预览与设计一致性审查。
 
-每个功能 PR 须完成适用的检查，并将结果纳入 `verify-report.md`。
+功能实施严格按以下门禁顺序推进，不得因为测试通过而跳过架构审查：
+
+1. 按已批准的 `TASK-NNN` 完成实现，运行该功能的单元、契约、集成及适用安全测试。失败时修复并重跑，不提交带失败的结果。
+2. 测试通过后执行**整体设计符合性审查**：对照批准的 intent/PRD、design、ADR 和路线图，检查 seam 契约及 Provider 装配、租户/凭证边界、执行世界一致性、API/数据库迁移、失败与回退语义，以及文档和测试是否同步。逐条列出差异；任何未获批准的设计偏离或安全问题均阻断提交。必要的架构调整先走 SDD/ADR 审批。
+3. 将测试证据和整体设计审查结论写入 `verify-report.md`，通过适用的 CI 与人工门禁后，按已批准任务创建简洁、可审计的 Git 提交，并推送当前功能分支。推送前确认分支、暂存区和提交内容只包含本任务变更；不得误提交其他工作、密钥、凭证或客户数据。CI 失败须修复、重跑并更新报告后再合并。
+
+每个功能 PR 须完成适用的检查，并将结果纳入 `verify-report.md`。当前仓库尚无构建或测试项目配置；引入可运行模块时，在同一 PR 中记录实际构建、测试和本地运行命令，并接入适用的 CI 门禁。部署示例 `kubectl apply -k deploy/control-plane` 需要相应 manifests 和 Kubernetes 集群。
 
 - TypeScript 运行 `pnpm typecheck`，Go 在控制面模块运行 `go vet ./...`。前端变更运行项目 lint 和 `DESIGN.md` lint。
 - Provider 契约测试随实现放在 `providers/`。按锁定版本覆盖文件方法与调用策略，包括实际组合启用的过期版本守卫，以及子进程 `spawn` 即时返回句柄、stdio、取消和受管进程清理。

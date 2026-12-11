@@ -49,6 +49,7 @@ seamfold/
 
 ## 归属与依赖规则
 
+- **Provider 装配。** 部署配置随对应组件放在 `deploy/`，关联镜像、配置修订和 Provider 实现。装配约定见 [各组件的 Provider 装配](backend/capability-seams.md#各组件的-provider-装配)。
 - **DSH 接入。** Provider 源码、profile 和契约测试放在 `providers/`，按能力和实现组织。Consumer 依赖 DSH 原生契约。`deploy/runtime/` 将镜像、profile、工作区与执行环境装配到目标集群。
 - **控制面。** `internal/` 按领域保存契约和实现，`cmd/` 负责装配。团队会话网关建议由 `internal/sessiongateway/` 承载核心路由逻辑，经团队入口发布。最终的装配与部署单元在 P1-B 设计确认。`control-plane/migrations/` 是数据库迁移 SQL 的来源，`cmd/migrate/` 执行迁移，`deploy/control-plane/` 提供对应的 Job 定义。数据与 API 设计分别见 [后台数据结构](backend/admin-data-model.md) 和 [后台技术方案](backend/admin-technical-design.md)。
 - **两套后台。** 页面、身份上下文、查询缓存与 API 客户端归各应用。每端从自己的 OpenAPI 生成或校验类型。`web/packages/ui/` 只承载共用令牌与展示组件。部署配置统一提供 `apiPrefix`，入口和各自的 API 基路径见 [转发约定](backend/admin-ui-interaction.md#api-prefix)。

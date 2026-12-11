@@ -6,7 +6,7 @@
 
 ## 服务边界
 
-运行时和控制面沿用 DSH 的 Service Definition、Service Provider 和 Consumer 三方结构。DSH 运行时复用上游能力契约，平台能力通过版本化 API 接入。各能力的职责、装配和替换验收见 [能力 Seam 设计](capability-seams.md)。
+运行时和控制面沿用 DSH 的 Service Definition、Service Provider 和 Consumer 三方结构。**所有运行时 Provider 和 SaaS 基础设施适配器都必须实现对应的 DSH seam 协议**；PostgreSQL、OSS、CSI、Kubernetes、OIDC、MCP 和模型端点只能通过适配器接入。后台替换 Provider 时，Consumer、原生工具 schema、两套后台 API 和租户数据边界保持不变。各能力的职责、装配和无障碍切换验收见 [能力 Seam 设计](capability-seams.md)。
 
 组织作为租户。每位用户通过 OIDC 登录并在服务端获得组织成员关系和工作区权限。用户可创建工作区、发起或恢复 Agent 会话、发布 Skill 版本。租户管理员管理本组织成员、权限、Skill 和受支持的插件，并查看配额与用量。平台管理员在独立后台治理租户、调整平台额度和管理平台制品。
 
@@ -43,7 +43,7 @@ flowchart LR
 
 | 数据或资源 | 存储与隔离方式 |
 | --- | --- |
-| 组织、成员、工作区、会话索引、配置和审计 | PostgreSQL。租户表包含 `tenant_id`，资源唯一键及跨表引用包含租户维度。业务事务从已授权请求设置事务级租户上下文，并启用 RLS。服务角色不拥有表、无 `BYPASSRLS`，迁移角色单独授权。工作区成员及对象可见性仍在服务端逐项检查。连接池复用时验证租户上下文随事务清除。 |
+| 组织、成员、工作区、会话索引、配置和审计 | PostgreSQL Provider 通过 DSH seam 适配器接入。租户表包含 `tenant_id`，资源唯一键及跨表引用包含租户维度。业务事务从已授权请求设置事务级租户上下文，并启用 RLS。服务角色不拥有表、无 `BYPASSRLS`，迁移角色单独授权。工作区成员及对象可见性仍在服务端逐项检查。连接池复用时验证租户上下文随事务清除。 |
 | 会话事件、检查点与附件 | 有序事件和持久化游标存 PostgreSQL，会话附件和大体积输出存 OSS。通过 `ctx.sessionPersistence` 的 SaaS Provider 接入 DSH，保持既有事件语义。会话索引保存工作目录、配置版本和 Skill 版本清单供恢复。会话具备单写者租约和递增世代，追加与刷新均按持久游标确认。对象键由后端生成，授权后签发仅限单对象、指定操作、短时有效的 URL。需要即时撤销的内容通过制品代理访问。 |
 | 活跃工作区 | 建议首个 SaaS 版本给每个工作区独立的加密 CSI PVC，为 PVC 设置 `ReadWriteOncePod` 访问模式，并选择支持该模式的 CSI 驱动和 StorageClass。CSI 卷承担在线 POSIX 文件语义，OSS 保存独立的快照、备份和导出。工作区移动前先确认旧 Pod 退出和存储卸载。 |
 | 缓存、索引与监控 | 作用域包含租户及适用的用户、工作区、权限版本。Redis 可缓存路由和短期状态，写入授权及租约以 PostgreSQL 为准。应用日志与指标收集 ID、耗时、状态和用量，访问业务内容通过单独权限管理。 |

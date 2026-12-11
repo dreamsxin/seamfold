@@ -1,6 +1,6 @@
 # Seamfold 分阶段实施方案
 
-**状态：项目级评审草案。** 本文用于确定实施顺序、依赖和交付门禁。P0 当前处于 `/sdd-intent`，范围与退出条件待审批。各功能按 [SDD 流程](../../AGENTS.md) 依次形成自己的 `prd.md`、`plan.md`、设计与 `tasks.md`，取得适用审批后进入实现。
+**状态：项目级评审草案。** 本文用于确定实施顺序、依赖和交付门禁。P0 意图与产品规格已批准，当前处于 `/sdd-plan`，[P0 实施计划](../specs/001-shared-execution-world/plan.md)待人工评审。各功能按 [SDD 流程](../../AGENTS.md) 依次形成自己的 `prd.md`、`plan.md`、设计与 `tasks.md`，取得适用审批后进入实现。
 
 实施以 [P0 共享工作区意图](../specs/001-shared-execution-world/intent.md) 和 [SaaS 整体设计](backend/saas-architecture.md) 为依据。DSH 负责 Agent loop、会话、工具、Skill 与当前 turn 的审批。Seamfold 用 [能力 seam](backend/capability-seams.md) 接入存储、租户授权和资源分配，按固定的 DSH 版本与实际启用的 Provider 组合验收。Microsoft Agent Framework 作为 [运行与恢复设计](backend/agent-orchestration.md) 的比较参考。
 
@@ -8,7 +8,7 @@
 
 | 里程碑 | 实施顺序与产物 | 退出证据 |
 | --- | --- | --- |
-| P0 · 共享工作区 | 审批意图与 PRD → 锁定 DSH 版本及 profile → 设计 OSS 文件与 gVisor 执行组合 → Provider 契约测试与真实集群端到端验证。 | 同一会话跑通 `write`、`edit`、`bash`、`read`，记录工具 schema、Provider 选路、路径映射、版本守卫及故障结果。 |
+| P0 · 共享工作区 | 产品意图与 PRD 获批 → 审批候选验证计划、实验设计与任务 → 验证候选组合并评审两份 ADR → 审批生产设计与任务 → 实现并完成契约测试和集群验收。 | 同一会话跑通 `write`、`edit`、`bash`、`read`，记录工具 schema、Provider 选路、路径映射、版本守卫及故障结果。 |
 | P1 · SaaS 基础 | 各切片先审批产品规格与技术方案，再评审 API 接口与数据库设计，随后拆任务并实现租户身份、工作区授权、会话持久化和执行租约。P0 验收通过后接入真实 DSH 运行链路。接入按租户的 DSH 核心池、按工作区的 POSIX SSH 执行池。随后接入私有 Skill、平台受控制品、基础 MCP 路由和两套后台。 | 两个租户、不同角色及两个入口通过隔离验收。核心替换后会话可恢复，执行 Pod 可独立扩缩容并回收到零，工作区数据按约定保留。 |
 | P2 · 治理 | 完善 MCP 工具 ACL、凭证注入与会话亲和。增加制品共享、发布与撤销管理。按实际需求验证 DSH 原生子 Agent、PTC 工作流。 | MCP 列表与执行授权一致，凭证留在网关的受信任边界。跨副本发布、版本固定和撤销通过验证。 |
 | P3 · 成本与效率 | 在 P1 实测容量数据上接入 AI Gateway 用量和预算，评估工作区预热及沙箱暂停/恢复。 | 每租户用量可归因；预算策略生效；验证冷启动、恢复耗时与暂停后释放的资源。 |
@@ -17,8 +17,8 @@
 ## P0 首轮实施顺序
 
 1. **锁定基线与设计。** 以 [已分析的 DSH 提交](../reference/dsh-compatibility.md) 作为选型起点，固定实际构建的提交、依赖和镜像摘要。记录 Cordis profile 中 `ctx.fs`、`ctx.subprocess`、`ctx.sandbox` 及 shell executor 的绑定，明确所选工具 schema 基线、版本守卫来源和执行环境身份。
-2. **验证存储契约。** 在设计阶段确定对象身份、`FsVersion`、条件变更、命令侧写入的可见时点和路径映射。在受控集群中验证两条写入路径。若目标 OSS 组合的并发与可见性达不到退出条件，记录对比证据，按 ADR 与 P0 规格变更流程决定替代方案。SaaS 草案中的 PVC 在线工作区与 OSS 快照另行评审。
-3. **实现最小可验证部署。** 类型定义和契约用例随 Provider 放入 `providers/`。在 `deploy/` 增加可复现部署清单，使用预先绑定的单租户工作区和 `RuntimeClass`。首个可运行 PR 同步记录本地构建、契约测试和集群验证命令。
+2. **验证候选组合。** 候选验证计划、实验设计和任务分别获批后，在受控集群中验证对象身份、`FsVersion`、条件变更、双向可见性和路径映射。记录对比证据后评审 ADR。若候选均无法满足已批准的退出条件，任何改变验收条件的替代方案先提交 PRD 变更审批。SaaS 草案中的 PVC 在线工作区与 OSS 快照另行评审。
+3. **实现最小可验证部署。** 生产方案的 ADR、设计与任务获批后进入实现。 类型定义和契约用例随 Provider 放入 `providers/`。在 `deploy/` 增加可复现部署清单，使用预先绑定的单租户工作区和 `RuntimeClass`。首个可运行 PR 同步记录本地构建、契约测试和集群验证命令。
 4. **提交验收证据。** 从 DSH 原生入口执行 `write` 和 `edit` 后用 `bash` 读回，再由 `bash` 创建文件后用 `read` 读回。复现 Bash 更新后旧版本 `edit` 返回 `FS_STALE_VERSION`、无效路径返回明确错误、取消后受管进程清理。将实际调用 Provider、退出结果及未通过项链接到 `verify-report.md`。
 
 <h2 id="saas-design-gate">SaaS 开工前的 API 与数据库设计</h2>
@@ -40,7 +40,7 @@ P0 若沿用当前共享工作区范围，按 DSH 原生工具和 Provider 契�
 
 | 切片 | 计划工作 | 依赖与联调门禁 |
 | --- | --- | --- |
-| P1-A · 身份与租户数据 | 在 `control-plane/` 建立身份、租户成员、工作区 ACL 和配额契约。增加 PostgreSQL 租户约束、行级安全、受限服务角色及审计记录。区分团队与平台身份。 | 依赖已审批的角色权限矩阵、两端首批 API 设计与 PostgreSQL 设计。验证同组织越权、跨租户读写和跨入口凭据均被拒绝，平台运营投影排除租户内容。 |
+| [P1-A · 身份与租户数据](../specs/002-saas-identity-and-tenant-data/intent.md) | 在 `control-plane/` 建立身份、租户成员、工作区 ACL 和配额契约。增加 PostgreSQL 租户约束、行级安全、受限服务角色及审计记录。区分团队与平台身份。 | 依赖已审批的角色权限矩阵、两端首批 API 设计与 PostgreSQL 设计。验证同组织越权、跨租户读写和跨入口凭据均被拒绝，平台运营投影排除租户内容。 |
 | P1-B · DSH 会话 | 在 `providers/` 接入 `ctx.sessionPersistence`，使用 DSH 原生事件、持久化游标和写者世代。会话网关提供重连续传和授权路由。 | 依赖 P1-A。核心异常退出后按已提交游标恢复；旧世代无法写入；打开的审批按原生 turn 生命周期结算或失效。 |
 | P1-C · 核心与执行池 | 核心池控制器根据 HPA 目标增减槽位，排空后回收。执行控制器按工作区队列分配 POSIX SSH Pod、卷和有期限的租约。 | 依赖 P1-A/B 和在线存储决策。验收独立扩容、租约接替、排空、休眠唤醒、旧执行环境失联和结果不确定时不自动重放。 |
 | P1-D · 私有 Skill、平台制品及 MCP | 版本化存储租户 Skill，按租户和版本接入 `ctx.skills`。受控制品进入 DSH profile，记录摘要和兼容版本。MCP 先实现租户绑定路由。 | 依赖 P1-A/B。验证跨租户读取拒绝、会话版本固定、撤销生效与基础 MCP 路由的归属检查。 |
@@ -60,4 +60,4 @@ P0 若沿用当前共享工作区范围，按 DSH 原生工具和 Provider 契�
 
 验证按契约、集成、端到端和故障场景递进。各功能的 `verify-report.md` 记录需求编号、实际版本、配置、操作与可观察结果。上线先在预发布环境重放验收，再用受限租户试运行。升级按租户滚动排空并保留可恢复游标；回退前验证上一个版本可读取已持久化事件和配置。遇到确认不兼容的持久化变更时，按批准的迁移与恢复方案处置。
 
-当前首个评审点是 [P0 产品意图](../specs/001-shared-execution-world/intent.md) 的范围和六项退出条件。获批后进入 `/sdd-specify`，将退出条件写成编号需求，再按顺序完成计划与设计。跨文档核对与剩余待决项见 [实施准备审查](implementation-readiness-review.md)。
+当前评审点是 [P0 实施计划](../specs/001-shared-execution-world/plan.md) 的候选验证、验收证据门槛及 [ADR-P0-001](../adr/ADR-P0-001-shared-execution-world.md) 和 [ADR-P0-002](../adr/ADR-P0-002-sandbox-execution-boundary.md)。跨文档核对与剩余待决项见 [实施准备审查](implementation-readiness-review.md)。
