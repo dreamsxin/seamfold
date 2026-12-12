@@ -100,7 +100,7 @@ P0 面向 OSS 工作区与 gVisor 沙箱。P1 的在线工作区方案须通过�
 
 整体设计审查最低清单：需求/AC 可追踪到实现与测试；Provider 符合对应 DSH seam 且有真实选路证据；权限、租户、密钥与破坏性操作边界未扩大；API、schema、迁移和版本兼容说明同步；并发、超时、取消、重试、结果未知和回退均有明确定义；监控/审计可定位问题；新增限制、风险及后续工作已记录。未受影响项注明“不适用”及原因。
 
-每个功能 PR 须完成适用的检查，并将结果纳入 `verify-report.md`。当前仓库尚无构建或测试项目配置；引入可运行模块时，在同一 PR 中记录实际构建、测试和本地运行命令，并接入适用的 CI 门禁。部署示例 `kubectl apply -k deploy/control-plane` 需要相应 manifests 和 Kubernetes 集群。
+每个功能 PR 须完成适用的检查，并将结果纳入 `verify-report.md`。P0 OSS 候选已配置 `npm --prefix providers/oss-fs test`，通过 [P0 离线契约工作流](.github/workflows/p0-contracts.yml)运行。实际 OSS 和集群验收仍需独立证据。引入其他可运行模块时，在同一 PR 中记录实际构建、测试和本地运行命令，并接入适用的 CI 门禁。部署示例 `kubectl apply -k deploy/control-plane` 需要相应 manifests 和 Kubernetes 集群。
 
 - 仅运行仓库中已配置且适用于变更的命令。TypeScript 模块配置后运行其 typecheck，Go 模块在控制面目录运行 `go vet ./...`；前端运行项目 lint 和 `DESIGN.md` lint。若命令尚不存在，明确标记“未配置/未运行”，不得伪报通过。
 - Provider 契约测试随实现放在 `providers/`。按锁定版本覆盖文件方法与调用策略，包括实际组合启用的过期版本守卫，以及子进程 `spawn` 即时返回句柄、stdio、取消和受管进程清理。

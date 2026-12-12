@@ -10,7 +10,7 @@ Use the P0 baseline Node.js version, 24.22.3.
 npm --prefix providers/oss-fs test
 ```
 
-This includes offline tests for the fail-closed bucket-versioning preflight; it does not contact OSS.
+This suite covers the bucket-versioning preflight, storage semantics, and execution supervision. The [P0 offline contracts workflow](../../.github/workflows/p0-contracts.yml) runs it on pull requests and pushes to `main` and `codex/**`. It requires no package installation, OSS credentials, or Kubernetes access. The workflow does not run live OSS or deployed DSH acceptance.
 
 The local contract tests use a memory transport and a fake OSS SDK client. For the [live experiment](../../docs/specs/001-shared-execution-world/tasks.md), install the locked SDK with `npm --prefix providers/oss-fs ci --legacy-peer-deps` and run `npm --prefix providers/oss-fs run test:oss` with the following inputs from an authorized test deployment:
 
