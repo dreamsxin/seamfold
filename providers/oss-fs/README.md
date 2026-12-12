@@ -41,6 +41,16 @@ node providers/oss-fs/tests/with-p0-oss-sts.mjs -- node --test providers/oss-fs/
 
 The launcher requests a one-hour session bounded by the RAM grants above and passes the resulting `SEAMFOLD_P0_OSS_*` credentials to the child process. The child receives the temporary session without the source key. Use the same launcher with the native test command from the isolated DSH checkout and the absolute launcher path. See the [STS AssumeRole API](https://www.alibabacloud.com/help/en/ram/developer-reference/api-sts-2015-04-01-assumerole).
 
+### Check a role and temporary session without object access
+
+With the source key injected into the environment, set the RAM role ARN, bucket name, public HTTPS regional endpoint and region using the variables above. The check accepts `cn-hangzhou` or `oss-cn-hangzhou`. Run:
+
+```sh
+node providers/oss-fs/tests/with-p0-oss-sts.mjs --check
+```
+
+The check requests a 15-minute STS session with only `oss:GetBucketVersioning` on the selected bucket, then calls that API with the returned temporary credentials. It succeeds only when both calls succeed. It reports expiry and failure diagnostics without emitting the temporary credentials. An OSS denial after `STS AssumeRole OK` indicates the session was issued but cannot perform the bucket metadata read. No object prefix is required for this check.
+
 ## Native acceptance with Alibaba OSS
 
 After the storage API probe passes, the existing native DSH/gVisor suites can use the same approved OSS configuration. Follow the [native OSS run instructions](../../docs/specs/001-shared-execution-world/verify-report.md#原生端到端-oss-验收入口). Candidate B keeps the OSS SDK and credentials in the test runner. The helper uses the scoped loopback object bridge.
