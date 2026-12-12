@@ -1,6 +1,6 @@
 # Seamfold 分阶段实施方案
 
-**状态：项目级评审草案。** 本文用于确定实施顺序、依赖和交付门禁。P0 意图与产品规格已批准，当前处于 `/sdd-plan`，[P0 实施计划](../specs/001-shared-execution-world/plan.md)待人工评审。各功能按 [SDD 流程](../../AGENTS.md) 依次形成自己的 `prd.md`、`plan.md`、设计与 `tasks.md`，取得适用审批后进入实现。
+**状态：项目级评审草案。** 本文用于确定实施顺序、依赖和交付门禁。P0 意图、产品规格和候选验证计划已批准，当前在执行 [P0 候选任务](../specs/001-shared-execution-world/tasks.md)。生产 ADR、设计、任务和最终验收分别按下列门禁推进。各功能按 [SDD 流程](../../AGENTS.md) 依次形成自己的 `prd.md`、`plan.md`、设计与 `tasks.md`，取得适用审批后进入实现。
 
 实施以 [P0 共享工作区意图](../specs/001-shared-execution-world/intent.md) 和 [SaaS 整体设计](backend/saas-architecture.md) 为依据。DSH 负责 Agent loop、会话、工具、Skill 与当前 turn 的审批。Seamfold 用 [能力 seam](backend/capability-seams.md) 接入存储、租户授权和资源分配，按固定的 DSH 版本与实际启用的 Provider 组合验收。Microsoft Agent Framework 作为 [运行与恢复设计](backend/agent-orchestration.md) 的比较参考。
 

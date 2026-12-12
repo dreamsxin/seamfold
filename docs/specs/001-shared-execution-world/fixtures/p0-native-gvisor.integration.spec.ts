@@ -34,7 +34,7 @@ const commands = {
   change: "printf 'keep\\nfrom-bash\\n' > sample.txt",
   nested: 'printf "%s\\n" "$PWD"; cat child.txt',
   readOnlyWrite: "printf 'must not publish\\n' > sample.txt",
-  marker: "printf 'mapping control' > mapping-marker.txt",
+  marker: "for dir in / /control /tmp /dev/shm; do if (printf denied > \"${dir%/}/p0-outside-marker\") 2>/dev/null; then exit 92; fi; done; printf 'mapping control' > mapping-marker.txt",
 }
 
 it.skipIf(!observer && !liveOssRequested)('runs native DSH Bash and workspace tools through one real gVisor execution path', async () => {

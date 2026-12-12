@@ -274,7 +274,10 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
     evidence.file('bash-create-read', 'generated.txt', (await store.get(`${workspace}/generated.txt`))!)
     expect(await store.activeExecution()).toBeUndefined()
     const marker = `${workspace}/mapping-marker.txt`
-    const mappingCommand = { command: "printf 'mapping control' > mapping-marker.txt", description: 'Probe OpenSSH workspace mapping' }
+    const mappingCommand = {
+      command: "for dir in / /control /tmp /dev/shm; do if (printf denied > \"${dir%/}/p0-outside-marker\") 2>/dev/null; then exit 92; fi; done; printf 'mapping control' > mapping-marker.txt",
+      description: 'Probe OpenSSH workspace mapping and mount boundaries',
+    }
     const executions = (trace: string) => trace.split('\n').filter(line => line.startsWith('execute ')).length
     const beforeControl = await readFile(helperModes, 'utf8')
     expect(beforeControl).toContain('read-only 1\n')

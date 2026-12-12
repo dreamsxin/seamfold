@@ -41,6 +41,17 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId, works
   const ns = `seamfold-p0-${runId}`
   const observer = `/usr/local/bin/${ns}-observer`
   const stage = `/mnt/host/d${source.slice(2)}`
+  const denyAll = {
+    apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy',
+    metadata: { name: 'deny-all', labels: { 'seamfold.run': runId } },
+    spec: { podSelector: {}, policyTypes: ['Ingress', 'Egress'] },
+  }
+  const quota = {
+    apiVersion: 'v1', kind: 'ResourceQuota',
+    metadata: { name: 'execution-pods', labels: { 'seamfold.run': runId } },
+    spec: { hard: { pods: '1' } },
+  }
+  let quotaVerified = false
 
   function kubectl(args, options) {
     return command(process.platform === 'win32' ? 'kubectl' : 'kubectl.exe', ['--context', scope.context, '-n', ns, ...args], options)
@@ -99,6 +110,50 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId, works
     }
   }
 
+  async function verifyNamespacePolicy(signal) {
+    const policies = JSON.parse(await kubectl(['get', 'networkpolicies', '-o', 'json'], { signal })).items
+    assert.equal(policies.length, 1, 'unexpected network policies in probe namespace')
+    assert.equal(policies[0].metadata.labels['seamfold.run'], runId)
+    assert.deepEqual(policies[0].spec.podSelector, {})
+    assert.deepEqual([...policies[0].spec.policyTypes].sort(), ['Egress', 'Ingress'])
+    assert.deepEqual(policies[0].spec.ingress ?? [], [])
+    assert.deepEqual(policies[0].spec.egress ?? [], [])
+  }
+
+  function verifyAdmittedPod(pod, expected) {
+    const { spec } = pod
+    assert.equal(pod.metadata.labels['seamfold.run'], runId)
+    assert.equal(spec.nodeName, scope.node)
+    assert.equal(spec.runtimeClassName, 'gvisor')
+    assert.equal(spec.automountServiceAccountToken, false)
+    assert.equal(spec.enableServiceLinks, false)
+    assert.equal(spec.restartPolicy, 'Never')
+    assert.equal(spec.activeDeadlineSeconds, expected.activeDeadlineSeconds)
+    for (const setting of ['hostNetwork', 'hostPID', 'hostIPC', 'shareProcessNamespace']) {
+      assert.equal(Boolean(spec[setting]), false, `unexpected Pod setting ${setting}`)
+    }
+    assert.deepEqual(spec.securityContext, expected.securityContext)
+    assert.deepEqual(spec.volumes, expected.volumes)
+    assert.deepEqual(spec.initContainers ?? [], [])
+    assert.deepEqual(spec.ephemeralContainers ?? [], [])
+    assert.equal(spec.containers.length, expected.containers.length)
+    for (let index = 0; index < spec.containers.length; index++) {
+      const container = spec.containers[index]
+      const declared = expected.containers[index]
+      for (const setting of ['name', 'image', 'imagePullPolicy', 'command', 'securityContext']) {
+        assert.deepEqual(container[setting], declared[setting], `unexpected ${container.name} setting ${setting}`)
+      }
+      assert.deepEqual(container.args ?? [], [])
+      assert.deepEqual(container.envFrom ?? [], [])
+      assert.deepEqual(container.env ?? [], declared.env ?? [])
+      assert.deepEqual(container.volumeDevices ?? [], [])
+      assert.deepEqual(
+        (container.volumeMounts ?? []).map(mount => ({ ...mount, readOnly: Boolean(mount.readOnly) })),
+        declared.volumeMounts ?? [],
+      )
+    }
+  }
+
   function containerId(pod, name) {
     const status = pod.status.containerStatuses.find(status => status.name === name)
     assert.equal(status.imageID, imageId)
@@ -134,27 +189,28 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId, works
 
     return {
       async prepare(signal) {
+        await verifyNamespacePolicy(signal)
         const manifest = podSpec(name, call)
         const created = JSON.parse(await kubectl(['create', '-f', '-', '-o', 'json'], { input: JSON.stringify(manifest), signal }))
         uid = uidOf(created)
         await kubectl(['wait', '--for=condition=Ready', `pod/${name}`, '--timeout=20s'], { signal })
         const pod = await getPod(signal)
         assert.equal(uidOf(pod), uid)
-        assert.equal(pod.spec.nodeName, scope.node)
-        assert.equal(pod.spec.runtimeClassName, 'gvisor')
-        assert.equal(pod.spec.automountServiceAccountToken, false)
-        assert.equal(Boolean(pod.spec.shareProcessNamespace), false)
-        assert.deepEqual(
-          pod.spec.containers[0].volumeMounts.map(mount => ({ ...mount, readOnly: Boolean(mount.readOnly) })),
-          manifest.spec.containers[0].volumeMounts,
-        )
-        assert.equal(pod.spec.containers[1].volumeMounts, undefined)
+        verifyAdmittedPod(pod, manifest.spec)
+        if (!quotaVerified) {
+          const second = podSpec('quota-probe', call)
+          await assert.rejects(
+            kubectl(['create', '--dry-run=server', '-f', '-'], { input: JSON.stringify(second), signal }),
+            /Forbidden.*exceeded quota: execution-pods.*requested: pods=1.*used: pods=1.*limited: pods=1/s,
+          )
+          quotaVerified = true
+        }
         id = containerId(pod, 'command')
         keeper = containerId(pod, 'keeper')
         await node(`runsc --root=/run/containerd/runsc/k8s.io state '${id}' | jq -e --arg uid '${uid}' --arg id '${id}' '
           select(.id == $id and .status == "running" and .annotations["io.kubernetes.cri.sandbox-uid"] == $uid)'`, signal)
         const mounts = await kubectl(['exec', name, '-c', 'command', '--', 'cat', '/proc/mounts'], { signal })
-        for (const mount of manifest.spec.containers[0].volumeMounts) {
+        for (const mount of [{ mountPath: '/', readOnly: true }, ...manifest.spec.containers[0].volumeMounts]) {
           const line = mounts.split('\n').find(line => line.split(' ')[1] === mount.mountPath)
           assert.ok(line, `missing mount ${mount.mountPath}`)
           assert.equal(line.split(' ')[3].split(',')[0], mount.readOnly ? 'ro' : 'rw')
@@ -236,10 +292,10 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId, works
   await kubectl(['create', '-f', '-'], { input: JSON.stringify(namespace) })
   let observerInstalled = false
   try {
-    await kubectl(['create', '-f', '-'], { input: JSON.stringify({
-      apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy',
-      metadata: { name: 'deny-all' }, spec: { podSelector: {}, policyTypes: ['Ingress', 'Egress'] },
-    }) })
+    for (const manifest of [denyAll, quota]) {
+      await kubectl(['create', '-f', '-'], { input: JSON.stringify(manifest) })
+    }
+    await kubectl(['wait', '--for=jsonpath={.status.hard.pods}=1', 'resourcequota/execution-pods', '--timeout=15s'])
     await wsl(`set -eu\nk=$(pidof kubelet)\ncase "$k" in ''|*[!0-9]*) exit 1;; esac\ntest ! -e /proc/$k/root${observer}\ninstall -m 0755 '${stage}' /proc/$k/root${observer}`)
     observerInstalled = true
     return await run({ create })
