@@ -25,7 +25,7 @@
 - Seamfold：`python scripts/check_docs.py` 通过。
 - Seamfold：`git diff --check` — 通过。
 - OSS live preflight：已实现并用离线测试覆盖只接受 `GetBucketVersioning` 未返回状态的 bucket；`Enabled`、`Suspended`、缺失响应和未知状态均在创建对象前拒绝。此预检不是 OSS 在线证据。
-- 2026-12-12 候选 A/B 原生 gVisor 测试均通过。同轮补测 B 的完整工具 schema 和失效绑定拒绝。两套原生测试在显式开启 OSS 且缺少 STS token 时均退出。用户已批准 `brodata/dsh/` 的运行范围及本次运行清理。受限 STS 凭证和独立清理身份仍待注入。尚未向阿里云 OSS 发起请求或创建对象。
+- 2026-12-12 候选 A/B 原生 gVisor 测试均通过。同轮补测 B 的完整工具 schema 和失效绑定拒绝。两套原生测试在显式开启 OSS 且缺少 STS token 时均退出。用户指定 `libro/dsh/` 为测试范围。已完成该桶的只读版本控制预检，受限 STS 凭证和独立清理身份仍待落实，尚未执行对象操作。
 - `providers/oss-fs`：19 项本地存储、版本控制预检与执行主管契约通过。SDK 替身验证了区域端点组装和错误脱敏。回环桥通过二进制读取、前缀越界拒绝与追加冲突映射检查。
 - DSH 基线提交：`da0d9842537f4ce472691d53ad9467eaa5a0b0a8` — 本地 checkout 匹配。
 - DSH `fs-observation-policy` 单文件测试：`24/24` 通过（Node `v24.22.3`）。
@@ -98,7 +98,7 @@ kubectl --context docker-desktop -n seamfold-p0-write-probe-20261211 \
 
 ## OSS 准入门与本地存储回归
 
-候选 live test 在创建任何对象前调用 ali-oss `GetBucketVersioning`，未启用状态才继续。仅有 versioning 未启用的响应可通过；Enabled、Suspended、未知或不可解析的结果均失败关闭。测试账号须获批 `GetBucketVersioning` 和专用测试前缀所需的最小权限，不应提供 delete 或 bucket 配置修改权限。离线门禁随 `npm --prefix providers/oss-fs test` 运行。已获得 `brodata` 的 `dsh/` 测试范围授权。当前环境尚未注入受限 STS 凭证，正式 OSS 实测仍阻塞于 `TASK-004`。
+候选 live test 在创建任何对象前调用 ali-oss `GetBucketVersioning`，未启用状态才继续。仅有 versioning 未启用的响应可通过；Enabled、Suspended、未知或不可解析的结果均失败关闭。测试账号须获批 `GetBucketVersioning` 和专用测试前缀所需的最小权限，不应提供 delete 或 bucket 配置修改权限。离线门禁随 `npm --prefix providers/oss-fs test` 运行。当前授权范围为 `libro/dsh/`。已单独完成该桶的只读预检，正式存储探针仍阻塞于 `TASK-004`。
 
 ## OSS 候选存储实现进度
 
@@ -330,10 +330,12 @@ pnpm exec vitest run packages/shell/tool-bash/tests/seamfold-p0-local-probe.spec
 
 对已授权的 `brodata/dsh/` 申请短期会话时，阿里云 STS 实际返回 `HTTP 403 / NoPermission`，错误说明调用方未获授权。第二次诊断请求 ID 为 `01A267DB-F71F-5EB7-ACFE-84E32402B9FB`。检查源 RAM 身份的 `sts:AssumeRole` 授权及目标角色的信任策略，或提供已签发且权限范围等价的短期凭证。STS 未签发会话，OSS 版本控制预检和对象操作均未执行，无本次运行的 OSS 对象需要清理。
 
+用户随后将验收目标改为 `libro/dsh/`。针对新桶的 `AssumeRole` 仍返回 `HTTP 403 / NoPermission`，请求 ID 为 `01A267E0-BFEA-5782-8096-33BE2BC26FFF`。对 `libro` 的独立只读 `GetBucketVersioning` 返回 200，确认从未启用版本控制，请求 ID 为 `6B1CA4083490953835C6C048`。该调用使用源身份读取桶元数据，未执行任何对象操作。
+
 ## 阻塞与解锁条件
 
 1. 候选计划、设计及任务已由受用户授权的项目经理批准。按计划实现候选、运行本地契约测试。
-2. `TASK-003` 已覆盖候选 A/B 本地原生调用和预检。继续核验目标部署的隔离与身份边界。用户已批准在 `brodata/dsh/` 下使用并清理本次实验生成的独占子前缀。真实 OSS 验证仍需受限凭证，写入前由 `GetBucketVersioning` 复核桶状态。
+2. `TASK-003` 已覆盖候选 A/B 本地原生调用和预检。继续核验目标部署的隔离与身份边界。当前目标为 `libro/dsh/`，仅允许使用及清理本次实验生成的独占子前缀。真实 OSS 验证仍需受限凭证，写入前由探针以该凭证复核桶版本控制状态。
 3. 装配两个保留 OSS `ctx.fs` 的候选，用同一 DSH 基线验证六项 AC、每次调用策略、旧写者与进程清理、故障语义和实际选路。
 4. 基于候选证据审议两份 ADR。生产设计和任务获批后，实现生产组合并重新完成 P0 原生验收。
 
