@@ -356,4 +356,4 @@ pnpm exec vitest run packages/shell/tool-bash/tests/seamfold-p0-local-probe.spec
 - 失败与恢复。位置竞争、结果未知、断连、清理和无重放已在候选环境观测。生产驱动仍需覆盖节点失联及基于执行占用的接替。
 - 发布影响。当前交付候选证据、探针和设计草案。P0 不涉及 SaaS API、数据库或迁移。
 
-先由架构负责人和适用的独立安全审阅者复核两份 ADR 与 [部署设计草案](production-design.md)，再审批实现任务、交付可部署组合并在目标环境完成 `/sdd-verify`。本报告记录候选通过，最终验收仍待指定责任人批准。
+架构负责人需复核两份 ADR 与 [部署设计草案](production-design.md)。独立安全审阅者需复核节点适配器权限、准入与持久占用恢复。获批后按 [实施任务草案](production-design.md#实施任务草案) 交付可部署组合，再在目标环境完成 `/sdd-verify`。本报告记录候选通过，最终验收仍待指定责任人批准。
