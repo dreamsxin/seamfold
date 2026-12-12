@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { isIPv4 } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const scope = { context: 'docker-desktop', node: 'desktop-control-plane' }
@@ -39,6 +40,10 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId, works
   assert.ok(!workspaceRoot.split('/').includes('..'))
   const runId = randomUUID()
   const ns = `seamfold-p0-${runId}`
+  const peerNamespace = `${ns}-peer`
+  const peerPort = 8080
+  const peerLabel = 'network-probe'
+  const proof = randomUUID()
   const observer = `/usr/local/bin/${ns}-observer`
   const stage = `/mnt/host/d${source.slice(2)}`
   const denyAll = {
@@ -52,9 +57,26 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId, works
     spec: { hard: { pods: '1' } },
   }
   let quotaVerified = false
+  let peerIP
+  let egressVerified = false
 
-  function kubectl(args, options) {
-    return command(process.platform === 'win32' ? 'kubectl' : 'kubectl.exe', ['--context', scope.context, '-n', ns, ...args], options)
+  function kubectl(args, options, namespace = ns) {
+    return command(process.platform === 'win32' ? 'kubectl' : 'kubectl.exe', ['--context', scope.context, '-n', namespace, ...args], options)
+  }
+
+  const labels = { 'seamfold.run': runId }
+  const namespaceSelector = name => ({ matchLabels: { 'kubernetes.io/metadata.name': name } })
+  const namespaceManifest = name => ({
+    apiVersion: 'v1', kind: 'Namespace',
+    metadata: { name, labels: { ...labels, 'pod-security.kubernetes.io/enforce': 'restricted' } },
+  })
+  const make = (manifest, namespace = ns, signal) => kubectl(['create', '-f', '-'], { input: JSON.stringify(manifest), signal }, namespace)
+
+  async function removeOwnedNamespace(name) {
+    const result = await kubectl(['get', 'namespace', name, '--ignore-not-found', '-o', 'json'])
+    if (!result) return
+    assert.equal(JSON.parse(result).metadata.labels['seamfold.run'], runId)
+    await kubectl(['delete', 'namespace', name, '--wait=true', '--timeout=25s'])
   }
 
   function wsl(script, signal) {
@@ -108,6 +130,92 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId, works
         volumes: ['projection', 'control', 'scratch-mask'].map(name => ({ name, emptyDir: { sizeLimit: '8Mi' } })),
       },
     }
+  }
+
+  async function startNetworkPeer() {
+    await make({
+      apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy', metadata: { name: 'probe-ingress', labels },
+      spec: {
+        podSelector: {}, policyTypes: ['Ingress', 'Egress'],
+        ingress: [{ from: [{ namespaceSelector: namespaceSelector(ns) }], ports: [{ protocol: 'TCP', port: peerPort }] }],
+      },
+    }, peerNamespace)
+    await make({
+      apiVersion: 'v1', kind: 'Pod', metadata: { name: peerLabel, labels: { ...labels, 'seamfold.probe': peerLabel } },
+      spec: {
+        nodeName: scope.node, runtimeClassName: 'gvisor', restartPolicy: 'Never',
+        automountServiceAccountToken: false, enableServiceLinks: false, activeDeadlineSeconds: 1_200,
+        terminationGracePeriodSeconds: 3, securityContext,
+        containers: [{
+          name: 'peer', image, imagePullPolicy: 'Never', securityContext: restricted,
+          command: ['/bin/sh', '-ec', `
+            printf '#!/bin/sh\nIFS= read -r request\nwhile IFS= read -r line; do [ "$line" = "$(printf "\\r")" ] && break; done\nprintf "HTTP/1.0 200 OK\\r\\nContent-Length: ${proof.length}\\r\\n\\r\\n${proof}"\n' > /probe/reply
+            chmod 0755 /probe/reply
+            exec busybox nc -lk -p "$1" -e /probe/reply`, 'network-probe', String(peerPort)],
+          readinessProbe: { exec: { command: ['busybox', 'wget', '-Y', 'off', '-T', '2', '-qO-', `http://127.0.0.1:${peerPort}/`] } },
+          volumeMounts: [{ name: 'probe', mountPath: '/probe' }],
+        }],
+        volumes: [{ name: 'probe', emptyDir: { sizeLimit: '1Mi' } }],
+      },
+    }, peerNamespace)
+    await kubectl(['wait', '--for=condition=Ready', `pod/${peerLabel}`, '--timeout=45s'], { signal: AbortSignal.timeout(50_000) }, peerNamespace)
+    const peer = JSON.parse(await kubectl(['get', 'pod', peerLabel, '-o', 'json'], {}, peerNamespace))
+    assert.equal(peer.metadata.labels['seamfold.run'], runId)
+    assert.equal(peer.spec.runtimeClassName, 'gvisor')
+    containerId(peer, 'peer')
+    assert.ok(isIPv4(peer.status.podIP), 'the network probe requires a peer IPv4 address')
+    peerIP = peer.status.podIP
+  }
+
+  async function verifyEgress(name, signal) {
+    const url = `http://${peerIP}:${peerPort}/`
+    const exec = args => kubectl(['exec', name, '-c', 'command', '--', ...args], { signal })
+    if (!egressVerified) {
+      // Before seeding the projection, briefly allow only our synthetic peer.
+      const policy = 'allow-probe-peer'
+      await make({
+        apiVersion: 'networking.k8s.io/v1', kind: 'NetworkPolicy', metadata: { name: policy, labels },
+        spec: {
+          podSelector: { matchLabels: labels }, policyTypes: ['Egress'],
+          egress: [{
+            to: [{ namespaceSelector: namespaceSelector(peerNamespace), podSelector: { matchLabels: { 'seamfold.probe': peerLabel } } }],
+            ports: [{ protocol: 'TCP', port: peerPort }],
+          }],
+        },
+      }, ns, signal)
+      try {
+        const reply = await exec(['/bin/sh', '-ec', `
+          for attempt in 1 2 3 4 5; do
+            if reply=$(busybox wget -Y off -T 2 -qO- "$1"); then printf "%s" "$reply"; exit 0; fi
+            sleep 1
+          done
+          exit 1`, 'network-probe', url])
+        assert.equal(reply, proof, 'the positive control did not reach the synthetic peer')
+      } finally {
+        await kubectl(['delete', 'networkpolicy', policy, '--wait=true'])
+      }
+      await verifyNamespacePolicy(signal)
+    }
+    const result = await exec(['/bin/sh', '-ec', `
+      blocked=0
+      for attempt in 1 2 3 4 5; do
+        if reply=$(busybox wget -Y off -T 2 -O- "$1" 2>&1); then
+          blocked=0
+          continue
+        fi
+        case "$reply" in
+          *'timed out'*|*'Operation not permitted'*) blocked=$((blocked+1));;
+          *) printf "%s\n" "$reply" >&2; exit 2;;
+        esac
+        if [ "$blocked" -eq 2 ]; then printf blocked; exit 0; fi
+      done
+      exit 1`, 'network-probe', url])
+    assert.equal(result, 'blocked', 'the candidate Pod can still reach the synthetic peer')
+    const peerReply = await kubectl(['exec', peerLabel, '-c', 'peer', '--', 'busybox', 'wget', '-Y', 'off', '-T', '2', '-qO-',
+      `http://127.0.0.1:${peerPort}/`], { signal }, peerNamespace)
+    assert.equal(peerReply, proof, 'the synthetic peer stopped responding during the negative control')
+    if (!egressVerified) process.stderr.write('P0 candidate egress: peer reachable with the probe rule, blocked after removal\n')
+    egressVerified = true
   }
 
   async function verifyNamespacePolicy(signal) {
@@ -215,6 +323,7 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId, works
           assert.ok(line, `missing mount ${mount.mountPath}`)
           assert.equal(line.split(' ')[3].split(',')[0], mount.readOnly ? 'ro' : 'rw')
         }
+        await verifyEgress(name, signal)
         const prefix = `${projection.revision.workspace}/`
         const seed = projection.files.map(file => {
           assert.ok(file.key.startsWith(prefix))
@@ -288,24 +397,25 @@ export async function withDockerDesktopProbe(sourcePath, { image, imageId, works
     }
   }
 
-  const namespace = { apiVersion: 'v1', kind: 'Namespace', metadata: { name: ns, labels: { 'seamfold.run': runId, 'pod-security.kubernetes.io/enforce': 'restricted' } } }
-  await kubectl(['create', '-f', '-'], { input: JSON.stringify(namespace) })
+  await make(namespaceManifest(ns))
   let observerInstalled = false
   try {
-    for (const manifest of [denyAll, quota]) {
-      await kubectl(['create', '-f', '-'], { input: JSON.stringify(manifest) })
-    }
+    await make(namespaceManifest(peerNamespace))
+    for (const manifest of [denyAll, quota]) await make(manifest)
+    await startNetworkPeer()
     await kubectl(['wait', '--for=jsonpath={.status.hard.pods}=1', 'resourcequota/execution-pods', '--timeout=15s'])
     await wsl(`set -eu\nk=$(pidof kubelet)\ncase "$k" in ''|*[!0-9]*) exit 1;; esac\ntest ! -e /proc/$k/root${observer}\ninstall -m 0755 '${stage}' /proc/$k/root${observer}`)
     observerInstalled = true
     return await run({ create })
   } finally {
     try {
-      const owned = JSON.parse(await kubectl(['get', 'namespace', ns, '-o', 'json']))
-      assert.equal(owned.metadata.labels['seamfold.run'], runId)
-      await kubectl(['delete', 'namespace', ns, '--wait=true', '--timeout=25s'])
+      await removeOwnedNamespace(ns)
     } finally {
-      if (observerInstalled) await node(`rm -f '${observer}'`)
+      try {
+        await removeOwnedNamespace(peerNamespace)
+      } finally {
+        if (observerInstalled) await node(`rm -f '${observer}'`)
+      }
     }
   }
 }

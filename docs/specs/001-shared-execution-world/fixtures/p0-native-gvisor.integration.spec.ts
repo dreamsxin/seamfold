@@ -171,4 +171,4 @@ it.skipIf(!observer && !liveOssRequested)('runs native DSH Bash and workspace to
       await rm(home, { recursive: true })
     }
   })
-}, 600_000)
+}, 900_000)
