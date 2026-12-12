@@ -31,6 +31,16 @@ Before writing test objects, `test:oss` calls OSS `GetBucketVersioning` and refu
 
 Save the `P0 live OSS run prefix:` and `P0 OSS request:` lines as restricted acceptance evidence. Each request record identifies the candidate, run prefix, request sequence, operation, timestamp, object-key digest, append position when applicable, and available OSS status, error code and request ID. The `ok` field describes the SDK call. Use the probe assertions and journal readback to determine whether a commit succeeded.
 
+## Obtain a scoped STS session
+
+When the secret provider injects a RAM source key instead of an STS session, set `SEAMFOLD_P0_OSS_ROLE_ARN` to the approved role in the bucket owner's account. The source RAM identity needs `sts:AssumeRole` for that role, and the role must trust the caller. Inject `ALIBABA_CLOUD_ACCESS_KEY_ID` and `ALIBABA_CLOUD_ACCESS_KEY_SECRET` into the launcher process through the secret provider. Keep the endpoint, region, bucket and prefix settings above. From the Seamfold checkout in WSL, run:
+
+```bash
+node providers/oss-fs/tests/with-p0-oss-sts.mjs -- node --test providers/oss-fs/tests/oss-live.test.mjs
+```
+
+The launcher requests a one-hour session bounded by the RAM grants above and passes the resulting `SEAMFOLD_P0_OSS_*` credentials to the child process. The child receives the temporary session without the source key. Use the same launcher with the native test command from the isolated DSH checkout and the absolute launcher path. See the [STS AssumeRole API](https://www.alibabacloud.com/help/en/ram/developer-reference/api-sts-2015-04-01-assumerole).
+
 ## Native acceptance with Alibaba OSS
 
 After the storage API probe passes, the existing native DSH/gVisor suites can use the same approved OSS configuration. Follow the [native OSS run instructions](../../docs/specs/001-shared-execution-world/verify-report.md#原生端到端-oss-验收入口). Candidate B keeps the OSS SDK and credentials in the test runner. The helper uses the scoped loopback object bridge.
