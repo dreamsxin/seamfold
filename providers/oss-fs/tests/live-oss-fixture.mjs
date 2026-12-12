@@ -8,9 +8,13 @@ const validStatus = value => Number.isInteger(value) ? value : undefined
 
 // SDK errors can contain raw XML or request details. Preserve conflict
 // codes while recording only allowlisted response metadata and key digests.
-function createOssEvidence(candidate, workspace) {
+function createScopedOssRequest(candidate, workspace) {
   let sequence = 0
   return async function ossRequest(operation, key, request, appendPosition) {
+    if (operation !== 'GetBucketVersioning' && (typeof key !== 'string' || !key.startsWith(`${workspace}/`) || key.length === workspace.length + 1
+      || key.split('/').some(part => part === '.' || part === '..') || /[\\\0]/.test(key))) {
+      throw new Error('P0 OSS object key must stay within the current run prefix')
+    }
     const entry = {
       candidate, workspace, sequence: ++sequence, operation, utc: new Date().toISOString(),
       keySha256: key === undefined ? undefined : createHash('sha256').update(key).digest('hex'),
@@ -63,7 +67,7 @@ export async function openLiveOssFixture(candidate) {
     authorizationV4: true,
   }
   const workspace = `${prefix}/p0-${candidate}-${randomUUID()}`
-  const ossRequest = createOssEvidence(candidate, workspace)
+  const ossRequest = createScopedOssRequest(candidate, workspace)
   const preflight = new OSS(options)
   assertAppendJournalBucketVersioning(await ossRequest('GetBucketVersioning', undefined, () => preflight.getBucketVersioning(bucket)))
   console.log(`P0 live OSS run prefix: ${workspace}`)

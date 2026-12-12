@@ -25,7 +25,7 @@
 - Seamfold：`python scripts/check_docs.py` 通过。
 - Seamfold：`git diff --check` — 通过。
 - OSS live preflight：已实现并用离线测试覆盖只接受 `GetBucketVersioning` 未返回状态的 bucket；`Enabled`、`Suspended`、缺失响应和未知状态均在创建对象前拒绝。此预检不是 OSS 在线证据。
-- 2026-12-12 候选 A/B 原生 gVisor 测试均通过。同轮补测 B 的完整工具 schema 和失效绑定拒绝。两套原生测试在显式开启 OSS 且缺少 STS token 时均退出。非生产桶用途、专用前缀、受限 STS 凭证和清理负责人仍待确认。尚未向阿里云 OSS 发起请求或创建对象。
+- 2026-12-12 候选 A/B 原生 gVisor 测试均通过。同轮补测 B 的完整工具 schema 和失效绑定拒绝。两套原生测试在显式开启 OSS 且缺少 STS token 时均退出。用户已批准 `brodata/dsh/` 的运行范围及本次运行清理。受限 STS 凭证和独立清理身份仍待注入。尚未向阿里云 OSS 发起请求或创建对象。
 - `providers/oss-fs`：19 项本地存储、版本控制预检与执行主管契约通过。SDK 替身验证了区域端点组装和错误脱敏。回环桥通过二进制读取、前缀越界拒绝与追加冲突映射检查。
 - DSH 基线提交：`da0d9842537f4ce472691d53ad9467eaa5a0b0a8` — 本地 checkout 匹配。
 - DSH `fs-observation-policy` 单文件测试：`24/24` 通过（Node `v24.22.3`）。
@@ -98,7 +98,7 @@ kubectl --context docker-desktop -n seamfold-p0-write-probe-20261211 \
 
 ## OSS 准入门与本地存储回归
 
-候选 live test 在创建任何对象前调用 ali-oss `GetBucketVersioning`，未启用状态才继续。仅有 versioning 未启用的响应可通过；Enabled、Suspended、未知或不可解析的结果均失败关闭。测试账号须获批 `GetBucketVersioning` 和专用测试前缀所需的最小权限，不应提供 delete 或 bucket 配置修改权限。离线门禁随 `npm --prefix providers/oss-fs test` 运行。当前环境没有 live endpoint/bucket/STS 配置，正式 OSS 实测仍阻塞于 `TASK-004`。
+候选 live test 在创建任何对象前调用 ali-oss `GetBucketVersioning`，未启用状态才继续。仅有 versioning 未启用的响应可通过；Enabled、Suspended、未知或不可解析的结果均失败关闭。测试账号须获批 `GetBucketVersioning` 和专用测试前缀所需的最小权限，不应提供 delete 或 bucket 配置修改权限。离线门禁随 `npm --prefix providers/oss-fs test` 运行。已获得 `brodata` 的 `dsh/` 测试范围授权。当前环境尚未注入受限 STS 凭证，正式 OSS 实测仍阻塞于 `TASK-004`。
 
 ## OSS 候选存储实现进度
 
@@ -292,7 +292,7 @@ SEAMFOLD_P0_LIVE_OSS=1 pnpm exec vitest run --maxWorkers=1 \
 
 存储探针与两个原生候选共用 SDK 请求记录。保留 `P0 OSS request:` JSON 行，按候选和本次运行前缀关联 `P0 native evidence:`。记录使用对象键 SHA-256、请求序号、追加位置、结果和可用的 OSS 请求 ID。SDK 返回成功仍须结合存储断言和日志回读才能确认提交已发布。测试凭证、原始请求头和对象内容不进入这些记录。
 
-2026-12-12 使用禁用网络的 SDK 替身复跑六项存储探针，核对 106 条脱敏记录，覆盖成功请求、位置冲突、重复创建及空对象读取。真实数据面仍待运行，目标部署和身份边界仍需独立核验。
+2026-12-12 使用禁用网络的 SDK 替身复跑六项存储探针，核对 106 条脱敏记录，覆盖成功请求、位置冲突、重复创建及空对象读取。另用无网络的 SDK 替身确认对兄弟前缀、父级路径及不合法对象键的 24 次请求在调用 SDK 前均被拒绝。真实数据面仍待运行，目标部署和身份边界仍需独立核验。
 
 ## Linux 基线复现
 
@@ -329,7 +329,7 @@ pnpm exec vitest run packages/shell/tool-bash/tests/seamfold-p0-local-probe.spec
 ## 阻塞与解锁条件
 
 1. 候选计划、设计及任务已由受用户授权的项目经理批准。按计划实现候选、运行本地契约测试。
-2. `TASK-003` 已覆盖候选 A/B 本地原生调用和预检。继续核验目标部署的隔离与身份边界。真实 OSS 验证需要专用非生产桶、独占前缀、受限凭证引用和清理范围。
+2. `TASK-003` 已覆盖候选 A/B 本地原生调用和预检。继续核验目标部署的隔离与身份边界。用户已批准在 `brodata/dsh/` 下使用并清理本次实验生成的独占子前缀。真实 OSS 验证仍需受限凭证，写入前由 `GetBucketVersioning` 复核桶状态。
 3. 装配两个保留 OSS `ctx.fs` 的候选，用同一 DSH 基线验证六项 AC、每次调用策略、旧写者与进程清理、故障语义和实际选路。
 4. 基于候选证据审议两份 ADR。生产设计和任务获批后，实现生产组合并重新完成 P0 原生验收。
 
