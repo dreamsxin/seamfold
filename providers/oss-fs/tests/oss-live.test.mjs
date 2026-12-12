@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { AppendPositionConflict, ObjectStoreConflictError, OssWorkspaceStore, WorkspaceCommitUnknown } from '../src/index.ts'
+import { AppendPositionConflict, ObjectStoreConflictError, OssWorkspaceStore, WorkspaceCommitUnknown, WorkspaceExecutionSupervisor } from '../src/index.ts'
 import { openLiveOssFixture } from './live-oss-fixture.mjs'
 
 const { workspace, client } = await openLiveOssFixture('storage')
@@ -152,4 +152,52 @@ test('independent OSS clients serialize and recover a workspace execution claim'
   await restarted.releaseExecution(generation, owner)
   assert.equal(await first.activeExecution(), undefined)
   assert.equal(await first.advanceGeneration(generation), generation + 1)
+})
+
+test('a committed OSS claim with an unknown outcome prevents launch and takeover', async () => {
+  const scopedWorkspace = `${workspace}/uncertain-claim`
+  const first = client()
+  const initial = new OssWorkspaceStore(first, scopedWorkspace)
+  const generation = await initial.advanceGeneration(0)
+  let claimCommitted = false
+  let appendAttempts = 0
+  const interruptedStore = new OssWorkspaceStore({
+    async read(...args) {
+      if (claimCommitted) throw new Error('synthetic confirmation read unavailable')
+      return first.read(...args)
+    },
+    create: first.create.bind(first),
+    async append(...args) {
+      appendAttempts++
+      await first.append(...args)
+      claimCommitted = true
+      throw new Error('synthetic lost claim acknowledgement after a real OSS append')
+    },
+  }, scopedWorkspace)
+  const interrupted = new WorkspaceExecutionSupervisor(interruptedStore, 1_000)
+  let failure
+  await assert.rejects(interrupted.run({
+    generation, mode: 'workspace-write',
+    create: () => assert.fail('the first supervisor must not prepare an unconfirmed claim'),
+  }), error => {
+    if (!(error instanceof WorkspaceCommitUnknown)) return false
+    failure = error
+    return true
+  })
+  assert.equal(appendAttempts, 1)
+
+  const restart = new OssWorkspaceStore(client(), scopedWorkspace)
+  const owner = await restart.activeExecution()
+  assert.deepEqual(owner, { generation, executionId: failure.operationId })
+  const successor = new WorkspaceExecutionSupervisor(restart, 1_000)
+  await assert.rejects(successor.run({
+    generation, mode: 'workspace-write',
+    create: () => assert.fail('the successor must not prepare a second execution'),
+  }), ObjectStoreConflictError)
+  await assert.rejects(restart.advanceGeneration(generation), ObjectStoreConflictError)
+
+  // The guarded factory was never called and no runtime exists for the claim.
+  await restart.releaseExecution(generation, owner.executionId)
+  assert.equal(await initial.activeExecution(), undefined)
+  assert.equal(await initial.advanceGeneration(generation), generation + 1)
 })

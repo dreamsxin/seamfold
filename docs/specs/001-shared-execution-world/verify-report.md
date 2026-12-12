@@ -98,7 +98,7 @@ kubectl --context docker-desktop -n seamfold-p0-write-probe-20261211 \
 
 ## OSS 准入门与本地存储回归
 
-候选 live test 在创建任何对象前调用 ali-oss `GetBucketVersioning`，未启用状态才继续。仅有 versioning 未启用的响应可通过；Enabled、Suspended、未知或不可解析的结果均失败关闭。测试账号须获批 `GetBucketVersioning` 和专用测试前缀所需的最小权限，不应提供 delete 或 bucket 配置修改权限。离线门禁随 `npm --prefix providers/oss-fs test` 运行。当前授权范围为 `libro/dsh/`。新源身份的受限会话通过桶预检，随后完成六项真实存储探针。
+候选 live test 在创建任何对象前调用 ali-oss `GetBucketVersioning`，未启用状态才继续。仅有 versioning 未启用的响应可通过；Enabled、Suspended、未知或不可解析的结果均失败关闭。测试账号须获批 `GetBucketVersioning` 和专用测试前缀所需的最小权限，不应提供 delete 或 bucket 配置修改权限。离线门禁随 `npm --prefix providers/oss-fs test` 运行。当前授权范围为 `libro/dsh/`。新源身份的受限会话通过桶预检。首轮六项存储探针通过，后续扩展至七项并全数通过。
 
 ## OSS 候选存储实现进度
 
@@ -337,6 +337,8 @@ pnpm exec vitest run packages/shell/tool-bash/tests/seamfold-p0-local-probe.spec
 新源身份通过 `AssumeRole` 取得短期会话。探针会话只允许读取 `libro` 的版本控制状态和读写 `dsh/` 下的测试对象。确认桶从未启用版本控制后，`test:oss` 使用 `dsh/p0-storage-01fff622-b6df-446c-965b-8eef4c4d0e41/` 执行。六项测试通过，覆盖不可覆盖的创建、同位置追加竞争、应答丢失后读回确认与同字节版本推进、同版本并发替换、未决预留恢复和跨客户端的执行占用。
 
 测试结束后以独立清理会话按该运行前缀删除 14 个对象。复查 0 个对象，OSS 请求 ID 为 `6B1CB73D501FBA3336626E56`。清理会话仅授权这一运行的前缀。
+
+增补运行 `dsh/p0-storage-57611794-7262-4c80-bca8-6b14212d9a4c/` 共 **7 项通过、124 次 OSS 请求**，桶预检请求 ID 为 `6B1CBA2CC1D22431390E3F79`。新用例让 OSS 实际接受 `claim-execution`，在客户端模拟应答丢失及确认读不可用。原主管返回 `WorkspaceCommitUnknown`，未创建执行驱动。独立客户端读到相同执行 ID 和世代，并拒绝启动另一执行或推进世代。确认合成用例从未分配运行资源后，才按该执行 ID 释放占用。已清理 15 个对象，复查为 0，OSS 请求 ID 为 `6B1CBA3D2133903935B0AB35`。本用例证明 OSS 层护栏，目标节点失联后的运行状态仍须在 `TASK-018` 验证。
 
 ## 2026-12-12 真实 OSS 原生联调及清理回执
 
