@@ -1,20 +1,36 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import OSS from 'ali-oss'
 import { AliOssWorkspaceObjects, AppendPositionConflict } from '../src/workspace-objects.ts'
 import { assertAppendJournalBucketVersioning } from '../src/append-journal-preflight.mjs'
 
-// SDK errors can contain raw XML or request details. Keep only the metadata
-// needed to diagnose failures and map expected OSS conflicts.
-async function ossRequest(operation, request) {
-  try {
-    return await request()
-  } catch (error) {
-    const code = typeof error?.code === 'string' && /^[A-Za-z][A-Za-z_]{0,63}$/.test(error.code) ? error.code : undefined
-    const status = Number.isInteger(error?.status) ? error.status : undefined
-    const requestId = typeof error?.requestId === 'string' && /^[a-f0-9]{24,32}$/i.test(error.requestId)
-      ? error.requestId : undefined
-    const details = [code, status, requestId && `request ID ${requestId}`].filter(value => value !== undefined)
-    throw Object.assign(new Error(`OSS ${operation} failed${details.length ? ` (${details.join(', ')})` : ''}`), { code })
+const validRequestId = value => typeof value === 'string' && /^[a-f0-9]{24,32}$/i.test(value) ? value : undefined
+const validStatus = value => Number.isInteger(value) ? value : undefined
+
+// SDK errors can contain raw XML or request details. Preserve conflict
+// codes while recording only allowlisted response metadata and key digests.
+function createOssEvidence(candidate, workspace) {
+  let sequence = 0
+  return async function ossRequest(operation, key, request, appendPosition) {
+    const entry = {
+      candidate, workspace, sequence: ++sequence, operation, utc: new Date().toISOString(),
+      keySha256: key === undefined ? undefined : createHash('sha256').update(key).digest('hex'),
+      appendPosition,
+    }
+    let result
+    try {
+      result = await request()
+    } catch (error) {
+      const code = typeof error?.code === 'string' && /^[A-Za-z][A-Za-z_]{0,63}$/.test(error.code) ? error.code : undefined
+      const status = validStatus(error?.status)
+      const requestId = validRequestId(error?.requestId)
+      console.log(`P0 OSS request: ${JSON.stringify({ ...entry, ok: false, status, code, requestId })}`)
+      const details = [code, status, requestId && `request ID ${requestId}`].filter(value => value !== undefined)
+      throw Object.assign(new Error(`OSS ${operation} failed${details.length ? ` (${details.join(', ')})` : ''}`), { code })
+    }
+    const status = validStatus(result?.res?.status ?? result?.status)
+    const requestId = validRequestId(result?.res?.headers?.['x-oss-request-id'])
+    console.log(`P0 OSS request: ${JSON.stringify({ ...entry, ok: true, status, requestId })}`)
+    return result
   }
 }
 
@@ -46,9 +62,10 @@ export async function openLiveOssFixture(candidate) {
     timeout: 10_000,
     authorizationV4: true,
   }
-  const preflight = new OSS(options)
-  assertAppendJournalBucketVersioning(await ossRequest('GetBucketVersioning', () => preflight.getBucketVersioning(bucket)))
   const workspace = `${prefix}/p0-${candidate}-${randomUUID()}`
+  const ossRequest = createOssEvidence(candidate, workspace)
+  const preflight = new OSS(options)
+  assertAppendJournalBucketVersioning(await ossRequest('GetBucketVersioning', undefined, () => preflight.getBucketVersioning(bucket)))
   console.log(`P0 live OSS run prefix: ${workspace}`)
   return {
     workspace,
@@ -56,10 +73,10 @@ export async function openLiveOssFixture(candidate) {
       const sdk = new OSS(options)
       return new AliOssWorkspaceObjects({
         options: sdk.options,
-        get: (...args) => ossRequest('GetObject', () => sdk.get(...args)),
-        head: (...args) => ossRequest('HeadObject', () => sdk.head(...args)),
-        put: (...args) => ossRequest('PutObject', () => sdk.put(...args)),
-        append: (...args) => ossRequest('AppendObject', () => sdk.append(...args)),
+        get: (key, options) => ossRequest('GetObject', key, () => sdk.get(key, options)),
+        head: key => ossRequest('HeadObject', key, () => sdk.head(key)),
+        put: (key, body, options) => ossRequest('PutObject', key, () => sdk.put(key, body, options)),
+        append: (key, body, options) => ossRequest('AppendObject', key, () => sdk.append(key, body, options), Number(options.position)),
       })
     },
     isAppendConflict: error => error instanceof AppendPositionConflict,

@@ -29,6 +29,8 @@ See the [OSS RAM permission reference](https://www.alibabacloud.com/help/en/ram/
 
 Before writing test objects, `test:oss` calls OSS `GetBucketVersioning` and refuses both `Enabled` and `Suspended`; a missing versioning status is required for the P0 AppendObject journal contract. The test does not attempt to change the bucket configuration. Use a dedicated, unversioned test bucket and a reserved prefix with an approved cleanup owner. The live probe creates synthetic objects under a unique run prefix and prints it for separately approved cleanup; the run identity cannot delete objects. The live OSS probe exercises OSS object APIs only and is narrower evidence than the native DSH/gVisor acceptance matrix.
 
+Save the `P0 live OSS run prefix:` and `P0 OSS request:` lines as restricted acceptance evidence. Each request record identifies the candidate, run prefix, request sequence, operation, timestamp, object-key digest, append position when applicable, and available OSS status, error code and request ID. The `ok` field describes the SDK call. Use the probe assertions and journal readback to determine whether a commit succeeded.
+
 ## Native acceptance with Alibaba OSS
 
 After the storage API probe passes, the existing native DSH/gVisor suites can use the same approved OSS configuration. Follow the [native OSS run instructions](../../docs/specs/001-shared-execution-world/verify-report.md#原生端到端-oss-验收入口). Candidate B keeps the OSS SDK and credentials in the test runner. The helper uses the scoped loopback object bridge.
