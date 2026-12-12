@@ -1,0 +1,6 @@
+export * from './object-store.ts'
+export * from './oss-workspace-store.ts'
+export * from './path.ts'
+export * from './workspace-objects.ts'
+export { projectionChanges, type ObservedProjectionFile } from './workspace-projection.ts'
+export * from './workspace-execution-supervisor.ts'

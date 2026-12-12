@@ -53,10 +53,12 @@
 | 全局容量、租户限额 | `GET /capacity`、`GET /tenants/:ref/overview`、`GET /tenants/:ref/quotas` | `PATCH /tenants/:ref/quotas` 调整平台额度。 |
 | 故障、维护、审批 | `GET /incidents`、`GET /approvals`、`GET /approvals/:id`、`GET /operations/:id` | `POST /tenants/:ref/maintenance` 提交维护申请，`POST /approvals/:id/decisions` 提交平台审批。 |
 | Provider 与运行配置 | `GET /providers`、`GET /providers/:id`、`GET /provider-bindings`、`GET /provider-switches/:id` | `POST /providers/:id/preflight` 预检；`POST /provider-bindings` 创建不可变配置修订；`POST /provider-bindings/:id/activate` 提交灰度或切换操作；`POST /provider-switches/:id/actions` 中止或回退。 |
+| 运行质量与 Trace（规划项） | `GET /runs`、`GET /runs/:id/summary`、`GET /runs/:id/trace`、`GET /quality/metrics`、`GET /evaluations/:id` | `POST /runs/:id/replays` 创建受授权的只读/隔离回放操作；`POST /evaluations` 提交离线评测；`POST /rollouts/:id/actions` 灰度暂停或回退。正文读取使用单独权限和短时授权，不在普通列表响应中返回。 |
 | 发布与集成治理 | `GET /catalog/releases`、`GET /catalog/releases/:id` | `POST /catalog/releases` 登记平台制品版本，`POST /catalog/releases/:id/actions` 发布或撤销。P2 平台 MCP 管理接口待确认。 |
 | 平台审计 | `GET /audit-events` | 审计查询只读。 |
 
 平台运营 API 只返回平台操作所需字段。团队端从同一操作取得按团队权限生成的公开摘要。两端重复出现的 `/approvals`、`/operations` 和 `/audit-events` 各自校验应用作用域；操作引用或审批 ID 无法跨应用授权。
+运行质量与 Trace 端点为设计占位，须由单独的 SDD PRD/API/database 设计定稿。平台默认只取得聚合指标与脱敏元数据；租户正文不进入平台运营投影。回放和评测是异步操作，按主体、tenant、run、样本授权；Trace ID 不是授权凭证。
 
 ## 响应、状态和一致性
 

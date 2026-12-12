@@ -18,12 +18,16 @@ DSH 子进程契约包含同步返回的普通进程句柄、stdio、异步启�
 3. 明确受限模式不可执行、目标路径越界、helper/传输失败或环境配置不完整时，拒绝启动或返回可识别失败，不得退回宿主机执行。默认执行环境以服务端预绑定，租户身份不由模型参数指定。
 4. 可评估本地 harness 连接 POSIX SSH helper 的进程通道，也可评估其他 subprocess Provider，但它们须保持 DSH 句柄、stdio、取消与受管进程清理语义，并访问 ADR-P0-001 定义的同一 OSS 工作区。
 
+## 候选验证后的建议
+
+以候选 A 为 P0 默认装配。它与 B 共用受限 gVisor 执行主管、文件投影和 OSS，保留 DSH 执行 seam，同时 P0 运行路径不需要 SSH helper 的补丁、独立远端身份和租约。保留 B 的真实回环 SSH 联调证据，供独立执行池评审。部署设计在 [P0 部署草案](../specs/001-shared-execution-world/production-design.md) 中明确专用节点适配器、运行身份和网络边界。当前候选使用 Docker Desktop 的受信任节点访问，目标环境须复核生产节点适配、取消及失联恢复。
+
 ## 验证门槛
 
 在目标 Kubernetes、节点及 `RuntimeClass` 上用所选 DSH profile 验证：
 
 - 命令 `cwd` 与 `ctx.fs.processPath` 属于同一工作区；拒绝未映射路径及跨工作区读写。
-- 有限沙箱策略实际被传给执行 Provider。后端不可用时受限命令失败关闭，不执行用户命令。
+- 有限沙箱策略实际传到执行 Provider。以同一 gVisor 镜像验证完整强制、`read-only` 和 `workspace-write` 正负对照。仅能部分强制或 runner 不可用时，受限命令失败关闭，提供未启动证据。参见 [目标 Pod 的单次调用策略预检](../specs/001-shared-execution-world/design.md#gvisor-内的-dsh-单次调用策略)。
 - 通过 DSH 原生 Bash 工具验证普通 `spawn` 句柄、stdout/stderr、退出状态、调用取消和受管进程清理；即使 SSH 传输中断也不伪报已确认清理或自动重放。
 - 工作区数据持久性与读写可见性按 ADR-P0-001 验证，而不是以 SSH 连接成功、Pod 就绪或 PVC 挂载成功替代。
 - 执行环境按最小权限启动；向命令暴露的环境变量符合已批准的凭证清洗规则。

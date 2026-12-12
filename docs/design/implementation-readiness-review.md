@@ -1,6 +1,6 @@
 # Seamfold 实施准备审查
 
-**P0 意图与产品规格已获人工批准。两份计划 ADR 为评审提案。** [P0 产品规格](../specs/001-shared-execution-world/prd.md) 将六项退出条件逐条关联 `REQ-NNN` 与可验证的验收条件。当前评审 [P0 实施计划](../specs/001-shared-execution-world/plan.md) 的候选验证范围。实验设计和任务按 [SDD 流程](../../AGENTS.md) 分别获批后收集证据，再评审两份 ADR。功能的 `verify-report.md` 随实际验收生成。
+**P0 意图与产品规格已获人工批准。两份计划 ADR 为评审提案。** [P0 产品规格](../specs/001-shared-execution-world/prd.md) 将六项退出条件逐条关联 `REQ-NNN` 与可验证的验收条件。[P0 候选验证计划](../specs/001-shared-execution-world/plan.md)、实验设计和任务已获受委托的项目经理批准。候选证据按 [SDD 流程](../../AGENTS.md) 收集后评审两份 ADR。功能的 `verify-report.md` 随实际验收生成。
 
 ## 文档基线
 
