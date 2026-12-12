@@ -39,3 +39,15 @@
 1. 以更新后的部署草案及其任务修订为审批对象，审阅时逐项检查拟议决策和 `DEP-001` 至 `DEP-004`。
 2. 架构负责人审批选型、更新后的设计及开工任务；独立安全审阅者复核节点权限、准入和失联恢复。候选证据可复用为基线，不替代目标验收。
 3. 获批后并行实施 `TASK-015` 和 `TASK-016`，随后完成实际 Kubernetes 交付与 `TASK-018`；`TASK-019` 由指定责任人批准最终 `/sdd-verify`。本次审核未修改实现、未操作 OSS 或目标集群。
+
+## 开工签核清单
+
+供签核的设计基线：`4a7ed25b01017e105d796388fc97883e431da5d2`。签核须注明决策者、日期、适用修订及结论。方案或安全边界变更后，更新本清单所指修订并重审。以下均为待签核事项。
+
+| 门禁 | 审阅输入 | 签核后动作 |
+| --- | --- | --- |
+| 架构选型 | [ADR-P0-001](../../adr/ADR-P0-001-shared-execution-world.md)、[ADR-P0-002](../../adr/ADR-P0-002-sandbox-execution-boundary.md)及本审核的候选证据 | 确认 OSS 权威日志与候选 A 为默认部署方案，候选 B 不纳入 P0 目标装配 |
+| 部署设计和开工任务 | [部署设计](production-design.md)、[内部接口](deployment-api-design.md)及 `TASK-015` 至 `TASK-019` | 批准适用设计与任务；依赖满足后从 `TASK-015/016` 开始，不能将开工签核记为最终验收 |
+| 独立安全复核 | 节点适配器权限、执行身份与 Pod 准入，以及 `DEP-001/002` 的失联、拒绝及清理要求 | 记录结论和须关闭的问题。目标环境仍需执行正负对照，不能以 API 支持代替隔离证据 |
+
+2026-12-12 只读核对 `docker-desktop`：Kubernetes `v1.36.1`、containerd `2.3.1`，`RuntimeClass/gvisor` 的 handler 为 `runsc`；API discovery 提供 `admissionregistration.k8s.io/v1` 的 `ValidatingAdmissionPolicy` 和 `ValidatingAdmissionPolicyBinding`。服务端 OpenAPI 声明 Pod DELETE 请求体为 `DeleteOptions`，支持 `preconditions.uid`，前置条件不满足时返回 `409 Conflict`。当前未安装候选 P0 准入策略，未执行策略判定或同名异 UID 删除对照；这些记录只证明接口可用，不能关闭 `DEP-002`。
