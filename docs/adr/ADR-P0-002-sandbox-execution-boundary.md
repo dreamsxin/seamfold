@@ -18,6 +18,10 @@ DSH 子进程契约包含同步返回的普通进程句柄、stdio、异步启�
 3. 明确受限模式不可执行、目标路径越界、helper/传输失败或环境配置不完整时，拒绝启动或返回可识别失败，不得退回宿主机执行。默认执行环境以服务端预绑定，租户身份不由模型参数指定。
 4. 可评估本地 harness 连接 POSIX SSH helper 的进程通道，也可评估其他 subprocess Provider，但它们须保持 DSH 句柄、stdio、取消与受管进程清理语义，并访问 ADR-P0-001 定义的同一 OSS 工作区。
 
+## 候选验证后的建议
+
+以候选 A 为 P0 默认装配。它与 B 共用受限 gVisor 执行主管、文件投影和 OSS，保留 DSH 执行 seam，同时 P0 运行路径不需要 SSH helper 的补丁、独立远端身份和租约。保留 B 的真实回环 SSH 联调证据，供独立执行池评审。部署设计在 [P0 部署草案](../specs/001-shared-execution-world/production-design.md) 中明确专用节点适配器、运行身份和网络边界。当前候选使用 Docker Desktop 的受信任节点访问，目标环境须复核生产节点适配、取消及失联恢复。
+
 ## 验证门槛
 
 在目标 Kubernetes、节点及 `RuntimeClass` 上用所选 DSH profile 验证：

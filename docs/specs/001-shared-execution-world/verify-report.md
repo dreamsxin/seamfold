@@ -1,31 +1,31 @@
 # P0 验证报告
 
-- **状态：候选验证进行中，待完整 P0 验收。**
+- **状态：真实 OSS 候选验证通过，待 ADR 复核及目标部署验收。**
 - **阶段：** `/sdd-verify` 尚未完成
 - **范围：** [P0 PRD](prd.md) 的 `REQ-001` 至 `REQ-006`
 - **报告日期：** 2026-12-12
 
 ## 结论
 
-当前不能声称 P0 已完成。候选 A 和候选 B 的原生 DSH 前台工具目前都已有 loopback/OpenSSH 或本地 kube context 下的真实 gVisor 命令 Pod 证据；覆盖文件与 Bash 互见、工作区写入版本守卫、只读模式、子目录 cwd 与失效绑定拒绝。候选 A 使用内存传输，候选 B 使用临时 HTTP 对象服务。跨节点生产部署、运行凭据与真实非生产 OSS 六项验收仍未完成。因此 ADR-P0-001 和 ADR-P0-002 继续保持“提案，待证据验证与人工批准”，不得进入生产设计或合并。
+候选 A、B 均在 Docker Desktop gVisor 与真实 Alibaba OSS `libro` 上通过六项原生工具验收。候选 A 直连 OSS 适配器。候选 B 经回环 OpenSSH 启动 helper，helper 通过受限回环桥访问同一个 OSS 权威工作区。推荐候选 A 作为 P0 默认装配，见 [部署设计草案](production-design.md)。目标部署、节点身份及最终 `/sdd-verify` 仍待完成。
 
 ## 验收矩阵
 
-| 需求 | 验收条件 | 证据 | 结论 |
+| 需求 | 候选 A 实测 | 候选 B 实测 | 候选结论 |
 | --- | --- | --- | --- |
-| `REQ-001` | `write` 后原生 `bash` 立即读到 A | 候选 A 的真实 gVisor 和候选 B 的 OpenSSH→gVisor Pod 都在 `write` 后读取初始内容，随后 `read` 确认。同一轮均使用合成对象后端。 | A/B 合成对象对照通过；真实 OSS 待验收 |
-| `REQ-002` | `edit` 后原生 `bash` 立即读到 B | 候选 A 的真实 gVisor 与候选 B 的 loopback OpenSSH/gVisor 均在 `edit` 后读取更新内容。对象后端为合成服务。 | A/B 合成对象对照通过；真实 OSS 待验收 |
-| `REQ-003` | `bash` 创建后原生 `read` 读到内容 | 候选 A、B 的真实 gVisor 命令 Pod 创建文件并由原生 `read` 读回；后端均为本地合成对象传输。 | A/B 合成对象对照通过；真实 OSS 待验收 |
-| `REQ-004` | 旧观察的 `edit` 返回 `FS_STALE_VERSION` 且保留 Bash 写入 | 候选 A、B 的真实 gVisor 命令更新被发布；持旧观察的原生 `edit` 返回 `FS_STALE_VERSION`，新内容保留。使用合成对象后端。 | A/B 合成对象对照通过；真实 OSS 待验收 |
-| `REQ-005` | 无法映射路径在 shell 启动前返回可区分错误 | 候选 A、B 均撤销实际工作区绑定并由原生 Bash 收到 `FS_PERMISSION_DENIED`；测试断言 shell `spawn` 未被调用。A 的 Pod 分配计数和 B 的 helper 执行记录均未增加。 | A/B 通过；真实 OSS 待验收 |
-| `REQ-006` | 原生 schema 兼容、实际 Provider 路由同一工作区、无租户字段 | A、B 使用锁定原生 DSH schema。B 实际路径为本机 OpenSSH/helper→provider pair→gVisor Pod；模型 schema 无租户参数。两条候选的存储均为合成对象。 | A/B 本地装配对照通过；真实 OSS 和生产部署待验收 |
+| `REQ-001` `write` 后 Bash 立即读到 A | `gvisor-1` → `gvisor-2` | `openssh-p0-1` → `openssh-p0-2` | 通过 |
+| `REQ-002` `edit` 后 Bash 立即读到 B | `gvisor-4` → `gvisor-5` | `openssh-p0-7` → `openssh-p0-8` → `openssh-p0-9` | 通过 |
+| `REQ-003` Bash 创建后原生 `read` 读回 | `gvisor-6` → `gvisor-7` | `openssh-p0-11` → `openssh-p0-12` | 通过 |
+| `REQ-004` 旧观察 `edit` 返回 `FS_STALE_VERSION`，保留 Bash 写入 | `gvisor-8` → `gvisor-9` → `gvisor-10` → `gvisor-11`。保留版本 `6b8a74f6-99e6-4ea1-97d4-1e667b14445f` | `openssh-p0-3` → `openssh-p0-4` → `openssh-p0-5` → `openssh-p0-6`。保留版本 `ecc76645-e8cc-477e-a3e7-6fbfdbad921f` | 通过，原生读回确认 |
+| `REQ-005` 路径失效时拒绝启动 | `gvisor-17` 返回 `FS_PERMISSION_DENIED`，未分配命令 Pod | `openssh-p0-14` 返回 `FS_PERMISSION_DENIED`，未触发 helper 命令 | 通过，未调用 `spawn`，会话未改绑 |
+| `REQ-006` 原生 schema 与实际 Provider 选路 | OSS `ctx.fs` + `ProjectedSubprocessRuntime` | OSS `ctx.fs` + `SshSubprocessRuntime` → 配对 `ProjectedSubprocessRuntime` | 通过，两条路径的工具 schema 摘要一致，参数无租户标识 |
 
 ## 已执行检查
 
 - Seamfold：`python scripts/check_docs.py` 通过。
 - Seamfold：`git diff --check` — 通过。
 - OSS live preflight：已实现并用离线测试覆盖只接受 `GetBucketVersioning` 未返回状态的 bucket；`Enabled`、`Suspended`、缺失响应和未知状态均在创建对象前拒绝。此预检不是 OSS 在线证据。
-- 2026-12-12 候选 A/B 原生 gVisor 测试均通过。同轮补测 B 的完整工具 schema 和失效绑定拒绝。两套原生测试在显式开启 OSS 且缺少 STS token 时均退出。用户指定 `libro/dsh/` 为测试范围。已完成该桶的只读版本控制预检，受限 STS 凭证和独立清理身份仍待落实，尚未执行对象操作。
+- 2026-12-12 候选 A/B 原生 gVisor 测试均通过。同轮补测 B 的完整工具 schema 和失效绑定拒绝。两套原生测试在显式开启 OSS 且缺少 STS token 时均退出。用户指定 `libro/dsh/` 为测试范围。新源身份的 STS 签发和只读桶预检均通过，正式存储结果见下文。
 - `providers/oss-fs`：19 项本地存储、版本控制预检与执行主管契约通过。SDK 替身验证了区域端点组装和错误脱敏。回环桥通过二进制读取、前缀越界拒绝与追加冲突映射检查。
 - DSH 基线提交：`da0d9842537f4ce472691d53ad9467eaa5a0b0a8` — 本地 checkout 匹配。
 - DSH `fs-observation-policy` 单文件测试：`24/24` 通过（Node `v24.22.3`）。
@@ -98,7 +98,7 @@ kubectl --context docker-desktop -n seamfold-p0-write-probe-20261211 \
 
 ## OSS 准入门与本地存储回归
 
-候选 live test 在创建任何对象前调用 ali-oss `GetBucketVersioning`，未启用状态才继续。仅有 versioning 未启用的响应可通过；Enabled、Suspended、未知或不可解析的结果均失败关闭。测试账号须获批 `GetBucketVersioning` 和专用测试前缀所需的最小权限，不应提供 delete 或 bucket 配置修改权限。离线门禁随 `npm --prefix providers/oss-fs test` 运行。当前授权范围为 `libro/dsh/`。已单独完成该桶的只读预检，正式存储探针仍阻塞于 `TASK-004`。
+候选 live test 在创建任何对象前调用 ali-oss `GetBucketVersioning`，未启用状态才继续。仅有 versioning 未启用的响应可通过；Enabled、Suspended、未知或不可解析的结果均失败关闭。测试账号须获批 `GetBucketVersioning` 和专用测试前缀所需的最小权限，不应提供 delete 或 bucket 配置修改权限。离线门禁随 `npm --prefix providers/oss-fs test` 运行。当前授权范围为 `libro/dsh/`。新源身份的受限会话通过桶预检，随后完成六项真实存储探针。
 
 ## OSS 候选存储实现进度
 
@@ -292,7 +292,7 @@ SEAMFOLD_P0_LIVE_OSS=1 pnpm exec vitest run --maxWorkers=1 \
 
 存储探针与两个原生候选共用 SDK 请求记录。保留 `P0 OSS request:` JSON 行，按候选和本次运行前缀关联 `P0 native evidence:`。记录使用对象键 SHA-256、请求序号、追加位置、结果和可用的 OSS 请求 ID。SDK 返回成功仍须结合存储断言和日志回读才能确认提交已发布。测试凭证、原始请求头和对象内容不进入这些记录。
 
-2026-12-12 使用禁用网络的 SDK 替身复跑六项存储探针，核对 106 条脱敏记录，覆盖成功请求、位置冲突、重复创建及空对象读取。另用无网络的 SDK 替身确认对兄弟前缀、父级路径及不合法对象键的 24 次请求在调用 SDK 前均被拒绝。真实数据面仍待运行，目标部署和身份边界仍需独立核验。
+2026-12-12 的 SDK 替身复核了请求脱敏及前缀检查。真实 OSS 数据面随后完成存储和两套原生工具验证。目标部署身份和回退仍需核验。
 
 ## Linux 基线复现
 
@@ -332,13 +332,28 @@ pnpm exec vitest run packages/shell/tool-bash/tests/seamfold-p0-local-probe.spec
 
 用户随后将验收目标改为 `libro/dsh/`。针对新桶的 `AssumeRole` 仍返回 `HTTP 403 / NoPermission`，请求 ID 为 `01A267E0-BFEA-5782-8096-33BE2BC26FFF`。对 `libro` 的独立只读 `GetBucketVersioning` 返回 200，确认从未启用版本控制，请求 ID 为 `6B1CA4083490953835C6C048`。该调用使用源身份读取桶元数据，未执行任何对象操作。
 
-## 阻塞与解锁条件
+## 2026-12-12 真实 OSS 存储验收
 
-1. 候选计划、设计及任务已由受用户授权的项目经理批准。按计划实现候选、运行本地契约测试。
-2. `TASK-003` 已覆盖候选 A/B 本地原生调用和预检。继续核验目标部署的隔离与身份边界。当前目标为 `libro/dsh/`，仅允许使用及清理本次实验生成的独占子前缀。真实 OSS 验证仍需受限凭证，写入前由探针以该凭证复核桶版本控制状态。
-3. 装配两个保留 OSS `ctx.fs` 的候选，用同一 DSH 基线验证六项 AC、每次调用策略、旧写者与进程清理、故障语义和实际选路。
-4. 基于候选证据审议两份 ADR。生产设计和任务获批后，实现生产组合并重新完成 P0 原生验收。
+新源身份通过 `AssumeRole` 取得短期会话。探针会话只允许读取 `libro` 的版本控制状态和读写 `dsh/` 下的测试对象。确认桶从未启用版本控制后，`test:oss` 使用 `dsh/p0-storage-01fff622-b6df-446c-965b-8eef4c4d0e41/` 执行。六项测试通过，覆盖不可覆盖的创建、同位置追加竞争、应答丢失后读回确认与同字节版本推进、同版本并发替换、未决预留恢复和跨客户端的执行占用。
 
-## 审批结论
+测试结束后以独立清理会话按该运行前缀删除 14 个对象。复查 0 个对象，OSS 请求 ID 为 `6B1CB73D501FBA3336626E56`。清理会话仅授权这一运行的前缀。
 
-本报告不构成 P0 通过、ADR 批准或生产发布授权。收到上述环境和运行证据后重新生成，所有适用 AC 为通过并取得人工审批后才可进入合并。
+## 2026-12-12 真实 OSS 原生联调及清理回执
+
+使用锁定 DSH `da0d9842537f4ce472691d53ad9467eaa5a0b0a8`、Linux Node `v24.22.3`、gVisor `runsc` 和固定 Bash 镜像摘要。两套原生联调均运行两轮，第二轮增加旧版本拒绝后原生 `read` 的精确文本断言。第二轮 A 完成 17 次调用与 8 次实际执行，B 完成 15 次调用与 7 次实际执行。锁定 schema 摘要均为 `21d62f2000b8721bd247e6c433d929ac70d38a6d0ccb69e9cb0c546ae145ef83`。B 的断连探针验证客户端结果未知，helper 独立确认清理并只发布一次写入，无重放。执行命名空间及合成网络探针命名空间已核对删除。
+
+| 运行前缀 | 脱敏 OSS 证据 | 清理及归零请求 ID |
+| --- | --- | --- |
+| `dsh/p0-a-79f0b445-3de1-4884-9c26-b696fe5e67c0/` | 175 次请求，桶预检 `6B1CB70203090B3639B037C3` | 删除 7 个，`6B1CB7AEBFFD443434BF50F9` |
+| `dsh/p0-b-81279046-956b-4576-912c-7fc1337d017c/` | 183 次请求，桶预检 `6B1CB76B0857DE3837BA5AA4` | 删除 8 个，`6B1CB7D66E92FC3239F771B7` |
+| `dsh/p0-a-a9a4b161-8f1e-4815-b5d7-4d40885983c1/` | 179 次请求，桶预检 `6B1CB7E4A9C2FB373499D7AC` | 删除 7 个，`6B1CB87ACBC3093437F6FE74` |
+| `dsh/p0-b-7d5db08f-f848-4f5b-803f-b04421222455/` | 187 次请求，桶预检 `6B1CB84AA4A7D436388B4461` | 删除 8 个，`6B1CB8C2CBC30939360D1676` |
+
+## 设计复核与后续门禁
+
+- 需求和 seam。候选测试覆盖六项原生验收，两个存储访问路径以同一 OSS 提交日志为准。生产组合仍须以自身发行镜像及配置复跑。
+- 凭证和隔离。写入会话限定 `libro/dsh/*`，每次运行客户端限定独占子前缀。清理会话限定各自运行前缀，无对象需要继续清理。目标部署身份、节点权限和实际出站尚未验证。
+- 失败与恢复。位置竞争、结果未知、断连、清理和无重放已在候选环境观测。生产驱动仍需覆盖节点失联及基于执行占用的接替。
+- 发布影响。当前交付候选证据、探针和设计草案。P0 不涉及 SaaS API、数据库或迁移。
+
+先由架构负责人和适用的独立安全审阅者复核两份 ADR 与 [部署设计草案](production-design.md)，再审批实现任务、交付可部署组合并在目标环境完成 `/sdd-verify`。本报告记录候选通过，最终验收仍待指定责任人批准。

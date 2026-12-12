@@ -119,6 +119,11 @@ it.skipIf(!observer && !liveOssRequested)('runs native DSH Bash and workspace to
       expect(await bash(commands.change)).toMatchObject({ isError: false, value: { exitCode: 0 } })
       expect((await call('edit', { file_path: 'sample.txt', old_string: 'keep', new_string: 'stale' })).error)
         .toMatchObject({ info: { code: 'FS_STALE_VERSION' } })
+      expect(await call('read', { file_path: 'sample.txt' })).toMatchObject({
+        isError: false, value: { lines: [
+          { number: 1, text: 'keep' }, { number: 2, text: 'from-bash' },
+        ] },
+      })
       const updated = (await store.get(sample))!
       expect(new TextDecoder().decode(updated.body)).toBe('keep\nfrom-bash\n')
       expect(updated.version).not.toBe(edited.version)

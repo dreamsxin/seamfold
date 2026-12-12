@@ -250,6 +250,11 @@ it.skipIf(process.platform === 'win32')('runs native DSH tools through loopback 
       .toMatchObject({ isError: false, value: { exitCode: 0 } })
     expect((await call('edit', { file_path: 'sample.txt', old_string: 'keep', new_string: 'stale' })).error)
       .toMatchObject({ info: { code: 'FS_STALE_VERSION' } })
+    expect(await call('read', { file_path: 'sample.txt' })).toMatchObject({
+      isError: false, value: { lines: [
+        { number: 1, text: 'keep' }, { number: 2, text: 'updated' },
+      ] },
+    })
     const updated = (await store.get(key))!
     expect(Buffer.from(updated.body).toString()).toBe('keep\nupdated')
     expect(updated.version).not.toBe(before.version)
