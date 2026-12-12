@@ -53,12 +53,18 @@
 
 ## 开工签核清单
 
-供签核的设计基线：`0aade41ba97a10afe5b3cc5fed6ecabd27ffdf10`。签核须注明决策者、日期、适用修订及结论。方案或安全边界变更后，更新本清单所指修订并重审。以下均为待签核事项。
+供签核的设计基线：`0aade41ba97a10afe5b3cc5fed6ecabd27ffdf10`。签核须注明决策者、日期、适用修订及结论。方案或安全边界变更后，更新本清单所指修订并重审。当前审批结论如下；初次审核和设计草案保留原修订，审批状态以本节为准。
 
-| 门禁 | 审阅输入 | 签核后动作 |
+| 门禁 | 审阅输入 | 签核状态及范围 |
 | --- | --- | --- |
-| 架构选型 | [ADR-P0-001](../../adr/ADR-P0-001-shared-execution-world.md)、[ADR-P0-002](../../adr/ADR-P0-002-sandbox-execution-boundary.md)及本审核的候选证据 | 确认 OSS 权威日志与候选 A 为默认部署方案，候选 B 不纳入 P0 目标装配 |
-| 部署设计和开工任务 | [部署设计](production-design.md)、[内部接口](deployment-api-design.md)及 `TASK-015` 至 `TASK-019` | 批准适用设计与任务；依赖满足后从 `TASK-015/016` 开始，不能将开工签核记为最终验收 |
-| 独立安全复核 | 节点适配器权限、执行身份与 Pod 准入，节点持久记录及输出访问边界，以及 `DEP-001/002/005` 的失联、拒绝、清理和数据留存要求 | 记录结论和须关闭的问题。目标环境仍需执行正负对照，不能以 API 支持代替隔离证据 |
+| 架构选型 | [ADR-P0-001](../../adr/ADR-P0-001-shared-execution-world.md)、[ADR-P0-002](../../adr/ADR-P0-002-sandbox-execution-boundary.md)及本审核的候选证据 | **架构批准**。采用 OSS 权威日志与候选 A 为默认部署方案；候选 B 不纳入 P0 目标装配。 |
+| 部署设计和开工任务 | [部署设计](production-design.md)、[内部接口](deployment-api-design.md)及 `TASK-015` 至 `TASK-019` | **架构批准**。批准该版部署设计、内部接口与任务顺序；独立安全复核通过后方可从 `TASK-015/016` 开始。 |
+| 独立安全复核 | 节点适配器权限、执行身份与 Pod 准入，节点持久记录及输出访问边界，以及 `DEP-001/002/005` 的失联、拒绝、清理和数据留存要求 | **待独立安全复核**。记录结论和须关闭的问题；目标环境仍需执行正负对照，不能以 API 支持代替隔离证据。 |
+
+### 架构审批记录（2026-12-12）
+
+- **决策者及授权：** Codex 作为用户本轮明确指定的架构负责人，对清单中的指定修订作出架构决定（用户原话：“你作为架构负责人自行审批”）。这是针对本次架构签核的授权例外，不是人工或独立安全审阅签名，也不改变仓库的通用审批规则。
+- **结论：** 批准 `0aade41ba97a10afe5b3cc5fed6ecabd27ffdf10` 所载两份 ADR、部署设计、内部 API 和 `TASK-015` 至 `TASK-019` 的架构范围。保持单个预绑定工作区、DSH 原生 seam 与工具 schema、候选 A 默认装配以及 OSS 发布读回确认。POSIX SSH 执行池和完整 SaaS 功能不纳入 P0。
+- **依据与剩余门禁：** 原生候选证据支持选型，修订版明确了节点放行记录和输出生命周期。独立安全复核尚未通过；架构批准不代表允许变更目标集群，不替代实际发布产物上的 `AC-001` 至 `AC-006`、`DEP-001` 至 `DEP-005` 或最终 `/sdd-verify`。影响已批准范围的修订须重新签核。
 
 2026-12-12 只读核对 `docker-desktop`：Kubernetes `v1.36.1`、containerd `2.3.1`，`RuntimeClass/gvisor` 的 handler 为 `runsc`；API discovery 提供 `admissionregistration.k8s.io/v1` 的 `ValidatingAdmissionPolicy` 和 `ValidatingAdmissionPolicyBinding`。服务端 OpenAPI 声明 Pod DELETE 请求体为 `DeleteOptions`，支持 `preconditions.uid`，前置条件不满足时返回 `409 Conflict`。当前未安装候选 P0 准入策略，未执行策略判定或同名异 UID 删除对照；这些记录只证明接口可用，不能关闭 `DEP-002`。
