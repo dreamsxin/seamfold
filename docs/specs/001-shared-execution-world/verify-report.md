@@ -326,6 +326,10 @@ pnpm exec vitest run packages/shell/tool-bash/tests/seamfold-p0-local-probe.spec
 
 两个用例分别验证原生调用链与会话作用域中的 schema。schema 用例用上游沙箱文件 Provider 与 Bash executor 注册原生工具，比较 `read`、`write`、`edit`、`bash` 的完整定义。调用链用例用临时目录和上游本地执行器运行合成命令。候选验收还须采集实际装配的 schema、OSS 写入与沙箱证据。
 
+## 2026-12-12 实际 STS 预检
+
+对已授权的 `brodata/dsh/` 申请短期会话时，阿里云 STS 实际返回 `HTTP 403 / NoPermission`，错误说明调用方未获授权。第二次诊断请求 ID 为 `01A267DB-F71F-5EB7-ACFE-84E32402B9FB`。检查源 RAM 身份的 `sts:AssumeRole` 授权及目标角色的信任策略，或提供已签发且权限范围等价的短期凭证。STS 未签发会话，OSS 版本控制预检和对象操作均未执行，无本次运行的 OSS 对象需要清理。
+
 ## 阻塞与解锁条件
 
 1. 候选计划、设计及任务已由受用户授权的项目经理批准。按计划实现候选、运行本地契约测试。
