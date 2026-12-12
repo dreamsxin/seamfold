@@ -351,6 +351,12 @@ pnpm exec vitest run packages/shell/tool-bash/tests/seamfold-p0-local-probe.spec
 | `dsh/p0-a-a9a4b161-8f1e-4815-b5d7-4d40885983c1/` | 179 次请求，桶预检 `6B1CB7E4A9C2FB373499D7AC` | 删除 7 个，`6B1CB87ACBC3093437F6FE74` |
 | `dsh/p0-b-7d5db08f-f848-4f5b-803f-b04421222455/` | 187 次请求，桶预检 `6B1CB84AA4A7D436388B4461` | 删除 8 个，`6B1CB8C2CBC30939360D1676` |
 
+## 候选 A 原生 Bash 取消实测
+
+增补运行 `dsh/p0-a-41766e62-e926-4817-bbdf-653eaa9ce333/` 在同一 DSH 会话通过完整候选 A 验收和前台取消对照。`gvisor-17` 启动命令，真实 gVisor Pod 写入合成文件并输出运行标记后，夹具取消原生工具的调用信号。工具返回 DSH 的 `ABORTED`；执行主管确认命令范围停止，采集并发布已确认写入，随后释放执行占用。`gvisor-18` 原生 `read` 读回准确内容，文件版本为 `fa7e7421-31ca-445a-af23-6b61c206e11b`。`gvisor-19` 的失效路径仍返回 `FS_PERMISSION_DENIED`，未分配命令 Pod。共 9 次实际执行，原生工具 schema 摘要保持不变。
+
+本次桶预检请求 ID 为 `6B1CBACC57BF4734357791F5`。执行与网络探针命名空间已核对清理。独立清理会话删除 8 个对象，复查为 0，OSS 请求 ID 为 `6B1CBB4E349095303646929F`。此结果覆盖候选 A 的本地真实 gVisor 和 OSS，目标部署仍需复跑取消及失联恢复。
+
 ## 设计复核与后续门禁
 
 - 需求和 seam。候选测试覆盖六项原生验收，两个存储访问路径以同一 OSS 提交日志为准。生产组合仍须以自身发行镜像及配置复跑。

@@ -7,7 +7,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { projectToolSchema } from '@deepseek-ai/dsh-tools'
+import { projectToolSchema, TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
 import * as FsPolicy from '@deepseek-ai/dsh-fs-observation-policy'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import * as ToolBash from '@deepseek-ai/dsh-tool-bash'
@@ -34,6 +34,7 @@ const commands = {
   change: "printf 'keep\\nfrom-bash\\n' > sample.txt",
   nested: 'printf "%s\\n" "$PWD"; cat child.txt',
   readOnlyWrite: "printf 'must not publish\\n' > sample.txt",
+  cancel: "printf 'before cancellation\\n' > cancelled.txt; printf 'p0-cancel-running\\n'; exec sleep 100",
   marker: "for dir in / /control /tmp /dev/shm; do if (printf denied > \"${dir%/}/p0-outside-marker\") 2>/dev/null; then exit 92; fi; done; printf 'mapping control' > mapping-marker.txt",
 }
 
@@ -56,6 +57,7 @@ it.skipIf(!observer && !liveOssRequested)('runs native DSH Bash and workspace to
     let active = true
     let allocated = 0
     let expectedMode = 'workspace-write'
+    const cancelledCall = new AbortController()
     const pathFor = (key: string, path: string) => active && key === workspace ? posix.join(root, path) : undefined
     const validCommands = new Set<string>(Object.values(commands))
     const providers = createProjectedDshProviders({
@@ -64,7 +66,11 @@ it.skipIf(!observer && !liveOssRequested)('runs native DSH Bash and workspace to
         expect(validCommands.has(call.argv[2]!)).toBe(true)
         expect(call.argv.slice(0, 2)).toEqual(['/bin/bash', '-c'])
         expect(call).toMatchObject({ mode: expectedMode, generation, cwd: call.argv[2] === commands.nested ? `${root}/nested` : root })
-        return create(`native-${++allocated}`, call, projection, { output })
+        const runningMarker = call.argv[2] === commands.cancel ? {
+          text: 'p0-cancel-running',
+          observed: () => cancelledCall.abort(new Error('synthetic foreground caller cancellation')),
+        } : undefined
+        return create(`native-${++allocated}`, call, projection, { output, runningMarker })
       },
     })
     const ctx = new Context()
@@ -86,10 +92,10 @@ it.skipIf(!observer && !liveOssRequested)('runs native DSH Bash and workspace to
       const harness = await mountAgentLoopTestHarness(ctx)
       const agent = await harness.create(sessionId, {}, { cwd: root })
       let count = 0
-      const call = async (name: string, args: unknown) => {
+      const call = async (name: string, args: unknown, signal = new AbortController().signal) => {
         const callId = brandString<ToolCallId>(`gvisor-${++count}`)
         const result = await executeModelToolFixture(ctx, {
-          name, arguments: args, agent, signal: new AbortController().signal, callId,
+          name, arguments: args, agent, signal, callId,
         })
         evidence.recordCall(callId, name, result)
         return result
@@ -157,6 +163,24 @@ it.skipIf(!observer && !liveOssRequested)('runs native DSH Bash and workspace to
       expect(Buffer.from(control.body).toString()).toBe('mapping control')
       evidence.file('mapping-positive-control', 'mapping-marker.txt', control)
       await store.delete(marker)
+
+      const cancelKey = `${workspace}/cancelled.txt`
+      const beforeCancel = allocated
+      expect(await store.get(cancelKey)).toBeUndefined()
+      const cancelled = await call('bash', {
+        command: commands.cancel, description: 'Cancel a running foreground gVisor command',
+      }, cancelledCall.signal)
+      expect(cancelledCall.signal.aborted).toBe(true)
+      expect(cancelled).toMatchObject({ isError: true, error: { info: { code: TOOL_ABORTED } } })
+      await vi.waitFor(async () => {
+        expect(await store.activeExecution()).toBeUndefined()
+      }, { timeout: 40_000, interval: 250 })
+      expect(allocated).toBe(beforeCancel + 1)
+      expect(await call('read', { file_path: 'cancelled.txt' })).toMatchObject({
+        isError: false, value: { lines: [{ number: 1, text: 'before cancellation' }] },
+      })
+      const cancelledWrite = (await store.get(cancelKey))!
+      evidence.file('cancel-after-write', 'cancelled.txt', cancelledWrite)
 
       await ctx.workingDirectory.set(agent, `${root}/nested`)
       await store.delete(`${workspace}/nested/child.txt`)
