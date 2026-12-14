@@ -172,7 +172,7 @@ ADR 选型另收集相同预期版本的并发条件写入、条件创建、响�
 
 ## 6. 通过门禁
 
-本设计和任务清单获批后可编写候选代码及本地契约测试。目标环境实测使用预检通过的隔离资源。所有适用 AC 证据收集并完成独立设计审查后，分别评审 ADR-P0-001/002。只有 ADR 获批后，才能撰写生产 `design.md` 和实现任务。当前任务分解见 [tasks.md](tasks.md)。
+候选实验设计与任务已获批，候选代码、真实 OSS/gVisor 证据及 `/sdd-verify` 状态见 [验证报告](verify-report.md)。2026-12-12 已批准架构选型、生产设计和部署接口，当前生产实施基线及剩余门禁见 [部署开工签核](production-review.md)。该批准不等于目标集群验收或发布授权；目标环境实测必须使用预检通过的隔离资源，并逐项完成 `DEP-001` 至 `DEP-005`。当前候选任务分解见 [tasks.md](tasks.md)。
 
 [oss-put]: https://www.alibabacloud.com/help/en/oss/developer-reference/putobject
 [oss-append]: https://www.alibabacloud.com/help/en/oss/developer-reference/appendobject

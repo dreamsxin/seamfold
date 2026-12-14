@@ -62,4 +62,4 @@ P0 若沿用当前共享工作区范围，按 DSH 原生工具和 Provider 契�
 
 验证按契约、集成、端到端和故障场景递进。各功能的 `verify-report.md` 记录需求编号、实际版本、配置、操作与可观察结果。上线先在预发布环境重放验收，再用受限租户试运行。升级按租户滚动排空并保留可恢复游标；回退前验证上一个版本可读取已持久化事件和配置。遇到确认不兼容的持久化变更时，按批准的迁移与恢复方案处置。
 
-当前评审点是 [P0 实施计划](../specs/001-shared-execution-world/plan.md) 的候选验证、验收证据门槛及 [ADR-P0-001](../adr/ADR-P0-001-shared-execution-world.md) 和 [ADR-P0-002](../adr/ADR-P0-002-sandbox-execution-boundary.md)。跨文档核对与剩余待决项见 [实施准备审查](implementation-readiness-review.md)。
+P0 的两份 ADR、部署设计和内部接口已完成架构审批；AI 安全设计自审结论及适用范围见 [P0 部署开工门禁](../specs/001-shared-execution-world/production-review.md#当前设计复核2026-12-14)。当前 P0 阻断项为目标部署 `DEP-001` 至 `DEP-005` 证据及最终 `/sdd-verify`。跨文档核对和其他待决项见 [实施准备审查](implementation-readiness-review.md)。

@@ -1,13 +1,13 @@
 # P0 验证报告
 
-- **状态：真实 OSS 候选验证通过，待 ADR 复核及目标部署验收。**
+- **状态：真实 OSS 候选验证通过；架构审批及 AI 安全设计自审已记录，目标部署验收和最终 `/sdd-verify` 待完成。**
 - **阶段：** `/sdd-verify` 尚未完成
 - **范围：** [P0 PRD](prd.md) 的 `REQ-001` 至 `REQ-006`
 - **报告日期：** 2026-12-12
 
 ## 结论
 
-候选 A、B 均在 Docker Desktop gVisor 与真实 Alibaba OSS `libro` 上通过六项原生工具验收。候选 A 直连 OSS 适配器。候选 B 经回环 OpenSSH 启动 helper，helper 通过受限回环桥访问同一个 OSS 权威工作区。推荐候选 A 作为 P0 默认装配，见 [部署设计草案](production-design.md)。目标部署、节点身份及最终 `/sdd-verify` 仍待完成。
+候选 A、B 均在 Docker Desktop gVisor 与真实 Alibaba OSS `libro` 上通过六项原生工具验收。候选 A 直连 OSS 适配器。候选 B 经回环 OpenSSH 启动 helper，helper 通过受限回环桥访问同一个 OSS 权威工作区。推荐候选 A 作为 P0 默认装配，见 [部署设计](production-design.md)。目标部署、节点身份及最终 `/sdd-verify` 仍待完成。
 
 ## 验收矩阵
 
@@ -359,11 +359,11 @@ pnpm exec vitest run packages/shell/tool-bash/tests/seamfold-p0-local-probe.spec
 
 ## 设计复核与后续门禁
 
-[部署开工技术审核](production-review.md)支持候选 A 选型。部署草案已对 `R-01` 至 `R-04` 补充决策及 `DEP-001` 至 `DEP-004` 验收条件；仍待签核、实施及目标环境执行。候选验收不能替代生产门禁。
+[部署开工技术审核](production-review.md)记录了候选 A 选型、架构批准和 AI 安全设计自审。部署设计已对 `R-01` 至 `R-06` 补充处置及 `DEP-001` 至 `DEP-005` 验收条件；目标环境执行尚未完成。候选验收不能替代生产门禁。
 
 - 需求和 seam。候选测试覆盖六项原生验收，两个存储访问路径以同一 OSS 提交日志为准。生产组合仍须以自身发行镜像及配置复跑。
 - 凭证和隔离。写入会话限定 `libro/dsh/*`，每次运行客户端限定独占子前缀。清理会话限定各自运行前缀，无对象需要继续清理。目标部署身份、节点权限和实际出站尚未验证。
 - 失败与恢复。位置竞争、结果未知、断连、清理和无重放已在候选环境观测。[启动结果未知与执行占用恢复](production-design.md#启动结果未知与执行占用恢复) 定义生产组合待验证的 Pod 创建、放行和清理边界；尚未实施或通过。
 - 发布影响。当前交付候选证据、探针和设计草案。P0 不涉及 SaaS API、数据库或迁移。
 
-架构负责人需复核两份 ADR 与 [部署设计草案](production-design.md)。独立安全审阅者需复核节点适配器权限、准入与持久占用恢复。获批后按 [实施任务草案](production-design.md#实施任务草案) 交付可部署组合，再在目标环境完成 `/sdd-verify`。本报告记录候选通过，最终验收仍待指定责任人批准。
+两份 ADR、[部署设计](production-design.md) 与内部部署接口的架构批准及 AI 安全设计自审结论已记录在[部署开工技术审核](production-review.md)。按[实施任务](production-design.md#实施任务草案)交付可部署组合后，仍须在目标环境完成 `DEP-001` 至 `DEP-005` 和 `/sdd-verify`。本报告仅证明候选通过，不代表目标部署或最终验收通过。

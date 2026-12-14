@@ -113,7 +113,7 @@ components:
 
 ## Colors
 
-用 `canvas` 区分工作区背景，`surface` 承载表格、表单和详情。`primary` 用于当前页面的首要动作。状态通过文字和图标同时表达，颜色补充区分成功、等待、失败与信息。`border` 用于分隔，`control-border` 用于需要清晰边界的交互控件。键盘焦点使用 `focus` 并保留清晰轮廓。
+用 `canvas` 区分工作区背景，`surface` 承载表格、表单和详情。`primary` 用于当前页面的首要动作。状态通过文字和图标同时表达，颜色补充区分成功、等待、失败与信息。`border` 用于分隔，`control-border` 用于需要清晰边界的交互控件。键盘焦点使用 `focus` 并保留清晰轮廓。当前 Google 设计 lint 的组件 schema 不支持边框、outline 和 box-shadow 属性，因此 `border`、`control-border`、`focus` 与 `shadow-ink` 由应用基础 CSS 消费；前端实现落地时须把这些令牌接入基础样式并复跑 lint，不能忽略孤立令牌警告。
 
 ## Typography
 

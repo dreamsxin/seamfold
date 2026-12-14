@@ -17,11 +17,11 @@
 | `TASK-013` | 在 Docker Desktop 把共用主管接到一次性 gVisor Pod 和节点采集。**负责人：Backend Agent 与 Platform/DevOps。** | `TASK-011`、`TASK-012`；项目经理批准合成数据对照 | 见[真实 Pod 主管对照](design.md#docker-desktop-主管对照)。证明挂载、终止、采集和发布顺序，并测试只读与取消。 | [真实 Pod 合成主管对照及原生 DSH 集成通过](verify-report.md#原生-dsh-与真实-gvisor-联调) |
 | `TASK-014` | 实现候选 A 前台 Bash 的配对 DSH Provider 及原生工具契约验证。**负责人：Backend Agent。** | 已批候选设计；`TASK-005`、`TASK-012` | 按 [候选 A 装配](design.md#候选-a-的原生-dsh-装配验收)验证实际选路、一次性调用、同步句柄、原生文件操作与 Bash 的相邻调用。 | [配对 Provider 契约及真实 gVisor 上的原生 DSH 验收通过](verify-report.md#原生-dsh-与真实-gvisor-联调) |
 | `TASK-008` | 在 A/B 上运行同一原生 AC 矩阵及 ADR 并发/故障补充用例，收集路由、对象版本、结果、清理与差异证据。**负责人：QA Agent；协作：Backend、Platform/Storage。** | `TASK-006`、`TASK-007` | 每个 AC 有通过/失败和证据；未通过项不得隐藏；所有资源有 run ID 和清理回执。 | 候选 A/B [六项真实 OSS 矩阵](verify-report.md#验收矩阵)通过，目标部署另验 |
-| `TASK-009` | 完成独立整体设计符合性审查，基于证据更新 ADR-P0-001/002 建议及 `verify-report.md`。**负责人：PM/独立 Reviewer。** | `TASK-008` | 检查 PRD、候选装配、租户边界、失败语义和回退；两份 ADR 仍须人工分别批准。 | [技术审核](production-review.md)支持候选 A，四项发现已补入部署设计及验收草案。独立复核与人工审批仍待完成 |
+| `TASK-009` | 完成整体设计符合性审查，基于证据更新 ADR-P0-001/002 建议及 `verify-report.md`。**负责人：AI Reviewer（授权自审，不得标为独立审阅）。** | `TASK-008` | 检查 PRD、候选装配、租户边界、失败语义和回退；按仓库 AI 授权自行记录审查结论，不得将自审表述为独立审阅。 | [技术审核](production-review.md)支持候选 A，R-01 至 R-06 已有设计处置及对应 DEP 验收项；架构批准和 AI 安全设计自审已记录。目标集群的 DEP 证据与最终 `/sdd-verify` 仍未完成 |
 
 ## 当前验证报告
 
-候选 A/B 在真实 OSS 与 gVisor 上通过六项原生验收。两份 ADR 待独立复核及批准。目标部署、实现与生产组合的 `/sdd-verify` 尚未完成。
+候选 A/B 在真实 OSS 与 gVisor 上通过六项原生验收；两份 ADR 与生产设计的架构批准、AI 安全设计自审已记录于 [部署开工门禁](production-review.md)。目标部署 `DEP-001` 至 `DEP-005`、实现与生产组合的 `/sdd-verify` 尚未完成。
 
 ## 已完成的启动工作
 

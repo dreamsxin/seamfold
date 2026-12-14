@@ -1,6 +1,6 @@
 # ADR-P0-001：文件工具与命令使用同一权威工作区
 
-- 状态：提案，待证据验证与人工批准
+- 状态：已获架构批准（2026-12-12；范围与修订见 [部署开工签核](../specs/001-shared-execution-world/production-review.md#架构审批记录2026-12-12)）。目标环境验收与发布授权仍未完成
 - 日期：2026-12-10
 - 相关需求：`REQ-001`、`REQ-002`、`REQ-003`、`REQ-004`、`REQ-005`
 - 计划：[P0 实施计划](../specs/001-shared-execution-world/plan.md) · [P0 PRD](../specs/001-shared-execution-world/prd.md)
@@ -40,7 +40,7 @@ P0 PRD 将 `ctx.fs` 的 OSS 工作区、DSH 原生文件工具和 Bash 命令的
 
 ## 状态与后续
 
-**本 ADR 不是实施授权。** 完成候选测量与设计后，给出选定方案、备选项、证据和残余限制，由人工批准。本 ADR 获批后更新 P0 `plan.md` 并通过 `/sdd-design` 定义 Provider；再拆任务。若没有满足门槛的候选方案，则停在计划阶段并提交规格变更审查。
+**本 ADR 不单独授权目标环境部署或生产发布。** 架构决策已按 [签核记录](../specs/001-shared-execution-world/production-review.md#架构审批记录2026-12-12) 批准：以 OSS 追加日志为权威状态，候选 A 为 P0 默认装配；候选 B 不纳入 P0 目标装配。实现与目标验收须遵守部署设计、`DEP-001` 至 `DEP-005` 和 `/sdd-verify` 门禁。若新证据显示无法满足 PRD，应暂停并重新审查规格/ADR。
 
 ## 参考
 

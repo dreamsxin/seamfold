@@ -1,6 +1,6 @@
 # ADR-P0-002：沙箱子进程的执行边界
 
-- 状态：提案，待目标环境验证与人工批准
+- 状态：已获架构批准（2026-12-12；范围与修订见 [部署开工签核](../specs/001-shared-execution-world/production-review.md#架构审批记录2026-12-12)）。目标环境验收与发布授权仍未完成
 - 日期：2026-12-10
 - 相关需求：`REQ-005`、`REQ-006`
 - 计划：[P0 实施计划](../specs/001-shared-execution-world/plan.md) · [P0 PRD](../specs/001-shared-execution-world/prd.md)
@@ -34,7 +34,7 @@ DSH 子进程契约包含同步返回的普通进程句柄、stdio、异步启�
 
 ## 影响与状态
 
-本提案保留 gVisor 与 DSH subprocess/sandbox seam 的目标，不批准具体实现 Provider、SSH helper 部署方式或 Pod 拓扑。由已获批的候选实验任务提交运行证据及启动与取消故障注入记录，再由人工审批本 ADR。静默无沙箱执行或跨工作区访问使候选直接失败。失联时须如实标记清理未确认，并在重新分配工作区前取得清理或旧执行已无法写入的证据。PTY、LSP 与 ACP 不纳入 P0。
+架构决策已按 [签核记录](../specs/001-shared-execution-world/production-review.md#架构审批记录2026-12-12) 批准：P0 采用候选 A 的 gVisor 执行边界，不把候选 B 的 SSH helper 部署到 P0 目标装配。此批准绑定记录列明的设计修订，不代表目标集群隔离验收或生产发布授权。静默无沙箱执行或跨工作区访问使验收失败；失联时须如实标记清理未确认，并在重新分配工作区前取得清理或旧执行已无法写入的证据。PTY、LSP 与 ACP 不纳入 P0。
 
 ## 参考
 
