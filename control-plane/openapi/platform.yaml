@@ -1,0 +1,1155 @@
+openapi: 3.1.0
+info:
+  title: Seamfold P1-A platform
+  version: 1.0.0
+  description: 浏览器同源 JSON 接口。部署时整体替换 /seamfold 前缀。OIDC 导航独立于本 API。所有响应均禁止缓存。写操作另验证同源 Origin。
+servers:
+  - url: /seamfold/api/v1/platform
+security:
+  - PlatformSession: []
+paths:
+  /context:
+    get:
+      operationId: platformGetContext
+      summary: 读取登录上下文
+      description: 权限要求为 platform_admin 或 platform_auditor。
+      responses:
+        "200":
+          description: 读取登录上下文
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+            X-CSRF-Token:
+              required: true
+              description: 仅供当前会话的同源写操作使用
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Context"
+              example:
+                audience: platform
+                roles:
+                  - platform_admin
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /session/logout:
+    post:
+      operationId: platformLogout
+      summary: 退出当前入口
+      description: 权限要求为 platform_admin 或 platform_auditor。
+      responses:
+        "204":
+          description: 退出当前入口
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+  /operations/{operationId}:
+    get:
+      operationId: platformGetOperation
+      summary: 查询操作结果
+      description: 权限要求为 platform_admin 或 platform_auditor。
+      responses:
+        "200":
+          description: 查询操作结果
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+              example:
+                operationId: op_01
+                state: outcome_unknown
+                updatedAt: 2026-12-14T04:00:00Z
+                reasonCode: DELIVERY_UNKNOWN
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+  /tenants:
+    get:
+      operationId: platformListTenants
+      summary: 列出运营摘要
+      description: 权限要求为 platform_admin 或 platform_auditor。
+      responses:
+        "200":
+          description: 列出运营摘要
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantPage"
+              example:
+                items:
+                  - id: org_01
+                    displayName: 示例租户
+                    state: pending_first_admin
+                    createdAt: 2026-12-14T04:00:00Z
+                    updatedAt: 2026-12-14T04:00:00Z
+                    memberCount: 0
+                    workspaceCount: 0
+                    workspaceLimit: 5
+                    initialInviteState: pending_delivery
+                    operationState: accepted
+                nextCursor: null
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+    post:
+      operationId: platformCreateTenant
+      summary: 开通待确认租户
+      description: 权限要求为 platform_admin。
+      responses:
+        "202":
+          description: 已接纳。按 statusUrl 查询投递进展。
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Bootstrap"
+              example:
+                operationId: op_01
+                state: accepted
+                statusUrl: /seamfold/api/v1/platform/operations/op_01
+                initialInvite:
+                  id: invite_01
+                  state: pending_delivery
+                tenant:
+                  id: org_01
+                  state: pending_first_admin
+                quota:
+                  workspaceLimit: 5
+                  policyRevision: default-1
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                IDEMPOTENCY_CONFLICT:
+                  value:
+                    code: IDEMPOTENCY_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/RetryKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewTenant"
+            example:
+              displayName: 示例租户
+              initialAdminEmail: owner@example.invalid
+  /tenants/{tenantId}:
+    get:
+      operationId: platformGetTenant
+      summary: 查看租户运营摘要
+      description: 权限要求为 platform_admin 或 platform_auditor。
+      responses:
+        "200":
+          description: 查看租户运营摘要
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+            ETag:
+              required: true
+              description: 当前资源强版本
+              schema:
+                type: string
+                minLength: 1
+              example: '"1"'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tenant"
+              example:
+                id: org_01
+                displayName: 示例租户
+                state: pending_first_admin
+                createdAt: 2026-12-14T04:00:00Z
+                updatedAt: 2026-12-14T04:00:00Z
+                memberCount: 0
+                workspaceCount: 0
+                workspaceLimit: 5
+                initialInviteState: pending_delivery
+                operationState: accepted
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+  /tenants/{tenantId}/workspace-quota:
+    get:
+      operationId: platformGetQuota
+      summary: 查看工作区数量及上限
+      description: 权限要求为 platform_admin 或 platform_auditor。
+      responses:
+        "200":
+          description: 查看工作区数量及上限
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+            ETag:
+              required: true
+              description: 当前资源强版本
+              schema:
+                type: string
+                minLength: 1
+              example: '"1"'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quota"
+              example:
+                limit: 5
+                used: 0
+                updatedAt: 2026-12-14T04:00:00Z
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+    patch:
+      operationId: platformChangeQuota
+      summary: 调整工作区数量上限
+      description: 权限要求为 platform_admin。
+      responses:
+        "200":
+          description: 调整工作区数量上限
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+            ETag:
+              required: true
+              description: 当前资源强版本
+              schema:
+                type: string
+                minLength: 1
+              example: '"1"'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quota"
+              example:
+                limit: 5
+                used: 0
+                updatedAt: 2026-12-14T04:00:00Z
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                QUOTA_BELOW_USAGE:
+                  value:
+                    code: QUOTA_BELOW_USAGE
+                    requestId: req_01
+                    message: 请核对当前状态
+                IDEMPOTENCY_CONFLICT:
+                  value:
+                    code: IDEMPOTENCY_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+        "412":
+          $ref: "#/components/responses/Stale"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/RetryKey"
+        - $ref: "#/components/parameters/Match"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateQuota"
+            example:
+              limit: 7
+  /tenants/{tenantId}/initial-admin-invitations/current:
+    get:
+      operationId: platformGetInitialInvite
+      summary: 查询最近一次首位管理员邀请
+      description: 权限要求为 platform_admin。
+      responses:
+        "200":
+          description: 查询最近一次首位管理员邀请
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+            ETag:
+              required: true
+              description: 当前资源强版本
+              schema:
+                type: string
+                minLength: 1
+              example: '"1"'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InitialInvite"
+              example:
+                id: invite_01
+                state: pending_delivery
+                version: "1"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+  /tenants/{tenantId}/initial-admin-invitations:
+    post:
+      operationId: platformReplaceInitialInvite
+      summary: 在待确认租户中替换首位邀请
+      description: 权限要求为 platform_admin。使用最近一次邀请的 ETag。重新输入收件地址，旧邀请同时失效。
+      responses:
+        "202":
+          description: 已接纳。按 statusUrl 查询投递进展。
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Receipt"
+              example:
+                operationId: op_01
+                state: accepted
+                statusUrl: /seamfold/api/v1/platform/operations/op_01
+                initialInvite:
+                  id: invite_01
+                  state: pending_delivery
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                INVITATION_CONFLICT:
+                  value:
+                    code: INVITATION_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+                IDEMPOTENCY_CONFLICT:
+                  value:
+                    code: IDEMPOTENCY_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+        "412":
+          $ref: "#/components/responses/Stale"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/RetryKey"
+        - $ref: "#/components/parameters/Match"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Replacement"
+            example:
+              initialAdminEmail: owner@example.invalid
+  /tenants/{tenantId}/initial-admin-invitations/{inviteId}:
+    delete:
+      operationId: platformRevokeInitialInvite
+      summary: 撤销首位邀请
+      description: 权限要求为 platform_admin。
+      responses:
+        "204":
+          description: 撤销首位邀请
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                INVITATION_CONFLICT:
+                  value:
+                    code: INVITATION_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+                IDEMPOTENCY_CONFLICT:
+                  value:
+                    code: IDEMPOTENCY_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+        "412":
+          $ref: "#/components/responses/Stale"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: inviteId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/RetryKey"
+        - $ref: "#/components/parameters/Match"
+  /tenants/{tenantId}/audit-events:
+    get:
+      operationId: platformListAudit
+      summary: 查询平台治理审计摘要
+      description: 权限要求为 platform_admin 或 platform_auditor。
+      responses:
+        "200":
+          description: 查询平台治理审计摘要
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditEventPage"
+              example:
+                items:
+                  - actorRef: usr_01
+                    action: invitation.create
+                    resourceRef: invite_01
+                    result: accepted
+                    occurredAt: 2026-12-14T04:00:00Z
+                    requestId: req_01
+                    operationId: op_01
+                nextCursor: null
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+components:
+  securitySchemes:
+    PlatformSession:
+      type: apiKey
+      in: cookie
+      name: __Host-sf-platform
+      description: Secure, HttpOnly, SameSite=Lax, Path=/，禁止 Domain
+  parameters:
+    CSRF:
+      in: header
+      name: X-CSRF-Token
+      required: true
+      description: 取自本入口 GET /context 响应头
+      schema:
+        type: string
+        minLength: 1
+    RetryKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      description: 同一逻辑操作沿用原键
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    Match:
+      in: header
+      name: If-Match
+      required: true
+      description: 目标的强 ETag。工作区授权使用工作区版本。
+      schema:
+        type: string
+        minLength: 1
+        pattern: ^"[1-9][0-9]*"$
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+        minLength: 1
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          minLength: 1
+        message:
+          type: string
+          minLength: 1
+        requestId:
+          type: string
+          minLength: 1
+      required:
+        - code
+        - message
+        - requestId
+    Operation:
+      type: object
+      additionalProperties: false
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          enum:
+            - accepted
+            - running
+            - succeeded
+            - failed
+            - outcome_unknown
+        updatedAt:
+          type: string
+          format: date-time
+        reasonCode:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: "null"
+      required:
+        - operationId
+        - state
+        - updatedAt
+        - reasonCode
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      properties:
+        actorRef:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          minLength: 1
+        resourceRef:
+          type: string
+          minLength: 1
+        result:
+          type: string
+          minLength: 1
+        occurredAt:
+          type: string
+          format: date-time
+        requestId:
+          type: string
+          minLength: 1
+        operationId:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: "null"
+      required:
+        - actorRef
+        - action
+        - resourceRef
+        - result
+        - occurredAt
+        - requestId
+        - operationId
+    Quota:
+      type: object
+      additionalProperties: false
+      properties:
+        limit:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        used:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - limit
+        - used
+        - updatedAt
+    Receipt:
+      type: object
+      additionalProperties: false
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          const: accepted
+        statusUrl:
+          type: string
+          format: uri-reference
+        initialInvite:
+          type: object
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+              minLength: 1
+            state:
+              type: string
+              enum:
+                - pending_delivery
+                - provider_accepted
+                - delivery_unknown
+                - accepted
+                - expired
+                - revoked
+                - failed
+          required:
+            - id
+            - state
+      required:
+        - operationId
+        - state
+        - statusUrl
+        - initialInvite
+    Context:
+      type: object
+      additionalProperties: false
+      properties:
+        audience:
+          type: string
+          const: platform
+        roles:
+          type: array
+          items:
+            type: string
+            enum:
+              - platform_admin
+              - platform_auditor
+      required:
+        - audience
+        - roles
+    NewTenant:
+      type: object
+      additionalProperties: false
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        initialAdminEmail:
+          type: string
+          format: email
+          maxLength: 254
+      required:
+        - displayName
+        - initialAdminEmail
+    Bootstrap:
+      type: object
+      additionalProperties: false
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          const: accepted
+        statusUrl:
+          type: string
+          format: uri-reference
+        initialInvite:
+          type: object
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+              minLength: 1
+            state:
+              type: string
+              enum:
+                - pending_delivery
+                - provider_accepted
+                - delivery_unknown
+                - accepted
+                - expired
+                - revoked
+                - failed
+          required:
+            - id
+            - state
+        tenant:
+          type: object
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+              minLength: 1
+            state:
+              type: string
+              const: pending_first_admin
+          required:
+            - id
+            - state
+        quota:
+          type: object
+          additionalProperties: false
+          properties:
+            workspaceLimit:
+              type: integer
+              minimum: 1
+              maximum: 2147483647
+            policyRevision:
+              type: string
+              minLength: 1
+          required:
+            - workspaceLimit
+            - policyRevision
+      required:
+        - operationId
+        - state
+        - statusUrl
+        - initialInvite
+        - tenant
+        - quota
+    Tenant:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        state:
+          type: string
+          enum:
+            - pending_first_admin
+            - active
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        memberCount:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        workspaceCount:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        workspaceLimit:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        initialInviteState:
+          type: string
+          enum:
+            - pending_delivery
+            - provider_accepted
+            - delivery_unknown
+            - accepted
+            - expired
+            - revoked
+            - failed
+        operationState:
+          type: string
+          enum:
+            - accepted
+            - running
+            - succeeded
+            - failed
+            - outcome_unknown
+      required:
+        - id
+        - displayName
+        - state
+        - createdAt
+        - updatedAt
+        - memberCount
+        - workspaceCount
+        - workspaceLimit
+        - initialInviteState
+        - operationState
+    TenantPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Tenant"
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: "null"
+      required:
+        - items
+        - nextCursor
+    UpdateQuota:
+      type: object
+      additionalProperties: false
+      properties:
+        limit:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+      required:
+        - limit
+    InitialInvite:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          enum:
+            - pending_delivery
+            - provider_accepted
+            - delivery_unknown
+            - accepted
+            - expired
+            - revoked
+            - failed
+        version:
+          type: string
+          minLength: 1
+      required:
+        - id
+        - state
+        - version
+    Replacement:
+      type: object
+      additionalProperties: false
+      properties:
+        initialAdminEmail:
+          type: string
+          format: email
+          maxLength: 254
+      required:
+        - initialAdminEmail
+    AuditEventPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEvent"
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: "null"
+      required:
+        - items
+        - nextCursor
+  responses:
+    Invalid:
+      description: 请求字段或必需请求头无效
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: INVALID_REQUEST
+            message: 请求字段或必需请求头无效
+            requestId: req_01
+    Unauthorized:
+      description: 请重新登录
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: SESSION_INVALID
+            message: 请重新登录
+            requestId: req_01
+    Forbidden:
+      description: 操作不允许
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: FORBIDDEN
+            message: 操作不允许
+            requestId: req_01
+    Missing:
+      description: 资源不可用
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: NOT_FOUND
+            message: 资源不可用
+            requestId: req_01
+    Conflict:
+      description: 请求与当前状态冲突
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: STATE_CONFLICT
+            message: 请求与当前状态冲突
+            requestId: req_01
+    Stale:
+      description: 请刷新资源版本
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: VERSION_MISMATCH
+            message: 请刷新资源版本
+            requestId: req_01
+    Limited:
+      description: 请稍后再试
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: RATE_LIMITED
+            message: 请稍后再试
+            requestId: req_01
+    Unavailable:
+      description: 服务暂不可用
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: UNAVAILABLE
+            message: 服务暂不可用
+            requestId: req_01

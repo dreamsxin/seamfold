@@ -1,6 +1,8 @@
 # 后台数据结构设计
 
-**状态：P1 评审草案。** 本文定义控制面逻辑数据模型、事务边界和团队端与平台端的读模型。表名和字段为提案，物理表结构、迁移脚本和 API 类型随对应功能进入 SDD。依赖与实施次序见 [分阶段实施方案](../implementation-plan.md)，接口见 [后台与控制面交互](admin-ui-interaction.md#api-map)。
+**状态：P1 评审草案。** 本文定义控制面逻辑数据模型、事务边界和团队端与平台端的读模型。表名和字段为提案，物理表结构、迁移脚本和 API 类型随对应功能进入 SDD。依赖与实施次序见 [分阶段实施方案](../implementation-plan.md)，接口见 [后台与控制面交互](admin-ui-interaction.md#api-map)；P1-A 物理模型见[功能级数据库设计](../../specs/002-saas-identity-and-tenant-data/database-design.md)。
+
+P1-A 以[双端 API 契约](../../specs/002-saas-identity-and-tenant-data/api-design.md)和[数据库设计](../../specs/002-saas-identity-and-tenant-data/database-design.md)为准。跨阶段示例里的 `queued` 和 `needs_reconciliation` 在本切片分别对应 `accepted` 和 `outcome_unknown`。会话、容量、维护和制品等后续能力不在首批接口内。
 
 ## 数据归属与键
 
@@ -33,9 +35,9 @@ erDiagram
 | --- | --- |
 | `principals`、`oidc_identities` | 内部 `principal_id`；外部身份按 `issuer, subject` 唯一绑定。授权记录引用内部主体，邮箱作为展示字段。 |
 | `tenants` | `id, slug, display_name, desired_state, observed_state, version`。租户状态分别记录期望值与生效结果，暂停操作经审批或授权策略确认。 |
-| `tenant_memberships`、`tenant_role_grants` | `tenant_id, principal_id, status, authorization_version`；角色绑定引用同一租户成员关系。成员撤销及角色调整更新授权版本。 |
+| `tenant_memberships`、`tenant_role_grants` | `tenant_id, principal_id, status, authorization_version`；角色绑定引用同一租户成员关系。成员撤销及角色调整更新授权版本。P1-A 具体采用互斥 `member/org_admin` membership role，详见[功能级数据库设计](../../specs/002-saas-identity-and-tenant-data/database-design.md)。 |
 | `platform_role_grants` | `principal_id, role, status, expires_at`。平台角色与组织成员角色独立。管理员、运维、发布、审批与审计按权限授予。 |
-| `browser_sessions` | `id, principal_id, audience, active_tenant_id, context_version, expires_at, revoked_at`。受众限定 `team` 或 `platform`；平台会话无活动租户，团队活动租户必须仍有有效成员关系。服务端保存会话令牌摘要。 |
+| `browser_sessions` | `id, principal_id, audience, active_tenant_id, context_version, principal_authorization_version, active_membership_version, expires_at, revoked_at`。受众限定 `team` 或 `platform`；平台会话无活动租户，团队活动租户必须仍有有效成员关系。服务端保存会话令牌摘要。 |
 | `workspaces`、`workspace_grants` | `tenant_id, id, name, state, storage_ref, version`；授权记录将同租户工作区与成员绑定，分别授予查看、使用及管理能力。 |
 | `sessions`、`session_grants` | `tenant_id, id, workspace_id, dsh_session_id, root_session_id, parent_session_id, owner_principal_id, profile_version_id, status, durable_cursor`。同一租户的 DSH 会话 ID 唯一；根会话和父会话引用须属于同一租户与工作区；父会话的根会话须与子会话一致。默认仅授权会话的主体可读内容；共享授权还须满足工作区权限。 |
 
@@ -71,7 +73,7 @@ erDiagram
 | 实体 | 关键字段与约束 |
 | --- | --- |
 | `operations` | `id, audience, tenant_id, actor_id, kind, target_ref, target_version, state, public_reason, updated_at`。`audience` 定义操作发起与决策归属。租户操作校验目标的同租户关系。存在团队可跟踪的平台处置时，建立带独立公开引用的团队投影。 |
-| `idempotency_records` | 唯一键为 `(audience, scope_id, actor_id, action_key, client_key)`，`scope_id` 取租户或明确的平台作用域，始终非空。保存规范化请求摘要和结果引用。同键同内容返回记录，同键异内容返回 `409`。每次重放重新校验当前授权。 |
+| `idempotency_records` | 唯一键为 `(audience, scope_id, actor_id, http_method, route_template, client_key_digest)`，`scope_id` 取租户或明确的平台作用域，始终非空。另存规范化请求指纹和安全结果引用；同键同指纹返回原记录，同键异指纹返回 `409`。每次重放重新校验当前授权。 |
 | `resource_approval_requests`、`resource_approval_decisions` | 申请绑定操作、租户、目标版本、操作摘要、审批范围及截止时间。决定引用唯一申请，在事务内结算。需要独立审批时检查发起人与答复者分离。执行前复核授权与目标版本。 |
 | `dsh_approval_projections` | 按 `(tenant_id, session_id, native_request_id)` 投影当前 turn 的请求及结算，保存写者世代、公开摘要和当前状态。答复经既有 DSH seam 提交，`approval/decided` 确认结果。运行中的重复请求只进入一次答复流程，投递后的未知结果先核对 DSH 事件。turn 关闭或世代变更后旧请求失效。 |
 | `provider_switch_operations` | 关联 `operation_id`、seam、目标范围、旧/新 binding revision、预检结果、灰度状态、排空游标、激活修订、失败阶段和可用回退点；禁止凭证明文及租户内容进入运营投影。 |

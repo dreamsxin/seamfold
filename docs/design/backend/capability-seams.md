@@ -34,6 +34,7 @@ Consumer 只依赖 Service Definition 或其客户端接口，不依赖 Provider
 | 核心与执行资源分配 | 核心池控制器和 HPA 提供核心容量。执行控制器按工作区队列提供带租约的 SSH Pod。 | 会话网关及受管 DSH 组合。分配携带租户、工作区及世代，排空前停止新绑定，失败时区分未执行与结果未知。 |
 | Skill 与插件制品 | 私有制品仓库或 OSS 保存不可变制品，PostgreSQL 保存版本和启用策略。 | `ctx.skills` Provider、DSH 启动装配和发布服务。制品加载按租户及摘要授权，已撤销版本在后续访问时被拒绝。 |
 | 审批与审计 | 授权网关承接 DSH 原生审批答复，独立平台审批承接租户资源的破坏性操作。PostgreSQL 保存平台审计记录。 | DSH 答复端、控制面管理 API 和授权审计查询。批准仅作用于相应主体、操作和资源，重复答复按同一请求处理。 |
+| `seamfold.tenant-invitation-delivery@v1` | 部署配置装配的邮件投递 Provider；P1-A 以加密 outbox 和稳定 `deliveryId` 提交首位管理员及后续成员邀请。 | control-plane invitation Consumer。Provider 只投递，不授予身份；投递未知时先核对原回执，只有确认未接纳且无在途请求才能重试，邀请只能接受一次。manifest 必须声明版本、依赖、配置、超时、幂等/结果未知语义和秘密处理；具体供应商由部署选择。 |
 | MCP 工具访问 | MCP 网关先提供按租户路由，后续接入工具授权和凭证注入。 | 原生 DSH MCP 客户端。工具发现和调用使用相同的授权判定，模型侧工具和租户身份分别由 DSH 和受信任入口提供。 |
 
 ## 各组件的 Provider 装配

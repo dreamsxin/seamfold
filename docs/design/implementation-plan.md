@@ -40,7 +40,7 @@ P0 若沿用当前共享工作区范围，按 DSH 原生工具和 Provider 契�
 
 | 切片 | 计划工作 | 依赖与联调门禁 |
 | --- | --- | --- |
-| [P1-A · 身份与租户数据](../specs/002-saas-identity-and-tenant-data/intent.md) | 在 `control-plane/` 建立身份、租户成员、工作区 ACL 和配额契约。增加 PostgreSQL 租户约束、行级安全、受限服务角色及审计记录。区分团队与平台身份。 | 依赖已审批的角色权限矩阵、两端首批 API 设计与 PostgreSQL 设计。验证同组织越权、跨租户读写和跨入口凭据均被拒绝，平台运营投影排除租户内容。 |
+| [P1-A · 身份与租户数据](../specs/002-saas-identity-and-tenant-data/intent.md) | 按[产品意图](../specs/002-saas-identity-and-tenant-data/intent.md)、[PRD](../specs/002-saas-identity-and-tenant-data/prd.md) 和[计划](../specs/002-saas-identity-and-tenant-data/plan.md)，在 `control-plane/` 建立双 audience 身份、租户成员/角色、首位管理员邀请投递、工作区元数据 ACL、workspace-count 配额、操作与审计契约。 | [设计联审](../specs/002-saas-identity-and-tenant-data/design-review.md)及[任务拆分](../specs/002-saas-identity-and-tenant-data/tasks.md)已通过 AI 自审。验证同组织越权、跨租户读写、跨入口凭据、邀请重放、结果未知和 workspace quota 并发。 |
 | P1-B · DSH 会话 | 在 `providers/` 接入 `ctx.sessionPersistence`，使用 DSH 原生事件、持久化游标和写者世代。会话网关提供重连续传和授权路由。 | 依赖 P1-A。核心异常退出后按已提交游标恢复；旧世代无法写入；打开的审批按原生 turn 生命周期结算或失效。 |
 | P1-C · 核心与执行池 | 核心池控制器根据 HPA 目标增减槽位，排空后回收。执行控制器按工作区队列分配 POSIX SSH Pod、卷和有期限的租约。 | 依赖 P1-A/B 和在线存储决策。验收独立扩容、租约接替、排空、休眠唤醒、旧执行环境失联和结果不确定时不自动重放。 |
 | P1-D · 私有 Skill、平台制品及 MCP | 版本化存储租户 Skill，按租户和版本接入 `ctx.skills`。受控制品进入 DSH profile，记录摘要和兼容版本。MCP 先实现租户绑定路由。 | 依赖 P1-A/B。验证跨租户读取拒绝、会话版本固定、撤销生效与基础 MCP 路由的归属检查。 |

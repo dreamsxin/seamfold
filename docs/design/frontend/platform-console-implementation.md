@@ -4,6 +4,8 @@
 
 跨端交付、依赖与联调门槛见 [团队与平台后台实施路线图](../console-implementation-roadmap.md)。
 
+P1-A 以[双端 API 契约](../../specs/002-saas-identity-and-tenant-data/api-design.md)和[数据库设计](../../specs/002-saas-identity-and-tenant-data/database-design.md)为准。跨阶段示例里的 `queued` 和 `needs_reconciliation` 在本切片分别对应 `accepted` 和 `outcome_unknown`。会话、容量、维护和制品等后续能力不在首批接口内。
+
 ## 应用边界与代码布局
 
 建议以 React 和 TypeScript 在 `web/platform-console/` 建立独立应用、构建入口和部署产物。内部域名示例为 `ops.<domain>`。平台应用使用自己的 OIDC 客户端、员工 MFA 策略、回调和主机限定 Cookie，仅访问同源 `/seamfold/api/v1/platform`。主题令牌、无业务状态的表格、表单与状态组件可与 [团队后台](team-console-implementation.md) 共享。平台路由、身份、查询缓存、API 类型入口和发布配置由平台应用独立持有。视觉和键盘交互遵循 [DESIGN.md](DESIGN.md)。
@@ -17,8 +19,8 @@
 | 切片与建议路由 | 页面实现与 API | 联调依赖及完成标准 |
 | --- | --- | --- |
 | 平台入口 `/` | 登录后读 `GET /context`，按权限生成平台导航。加载、未登录与权限不足各自有明确入口状态。 | P1-A 平台身份与权限。团队凭据请求平台页、API 及详情直链均被拒绝。 |
-| 租户 `/tenants`、`/tenants/:ref` | 列表与详情调用 `GET /tenants`、`GET /tenants/:ref`。`POST /tenants` 开通。`POST /tenants/:ref/actions` 申请暂停或恢复。 | P1-A 租户生命周期及初始组织管理员绑定。重发开通请求只创建一个租户；开通后团队入口可验证组织授权。 |
-| 容量与额度 `/capacity`、`/tenants/:ref/capacity` | `GET /capacity`、`GET /tenants/:ref/overview` 和 `GET /tenants/:ref/quotas` 提供总量与租户视图。获授权者通过 `PATCH /tenants/:ref/quotas` 修改额度。分开展示 DSH 核心池与 POSIX SSH 执行池的期望、就绪、占用、排队或排空状态。 | P1-A/C 额度与控制器投影。采样过期、指标缺失、真正为零分别呈现。写入冲突保留表单数据。 |
+| 租户 `/tenants`、`/tenants/:ref` | 列表与详情调用 `GET /tenants`、`GET /tenants/:ref`。`POST /tenants` 开通。后续治理切片使用 `POST /tenants/:ref/actions` 申请暂停或恢复。 | P1-A 租户生命周期及初始组织管理员绑定。重发开通请求只创建一个租户；首位管理员确认邀请后才可进入组织。 |
+| 容量与额度 `/capacity`、`/tenants/:ref/capacity` | `GET /capacity`、`GET /tenants/:ref/overview` 和 `GET /tenants/:ref/workspace-quota` 提供总量与租户视图。获授权者通过 `PATCH /tenants/:ref/workspace-quota` 修改额度。分开展示 DSH 核心池与 POSIX SSH 执行池的期望、就绪、占用、排队或排空状态。 | P1-A/C 额度与控制器投影。采样过期、指标缺失、真正为零分别呈现。写入冲突保留表单数据。 |
 | 故障、审批与维护 `/incidents`、`/approvals`、`/operations/:id` | `GET /incidents`、`GET /approvals`、`GET /approvals/:id` 和 `GET /operations/:id`。以 `POST /tenants/:ref/maintenance` 申请排空或回收，以 `POST /approvals/:id/decisions` 提交审批。 | P1-C 执行及平台审批能力。确认页展示目标范围、版本、影响和原因。需要独立审批时，发起人无法批准自己的请求。 |
 | 制品治理 `/releases`、`/releases/:id` | `GET /catalog/releases`、`GET /catalog/releases/:id`，通过 `POST /catalog/releases` 登记受控版本，通过 `POST /catalog/releases/:id/actions` 发布或撤销。展示摘要、DSH 兼容性、发布状态和影响范围。 | P1-D 制品服务。发布结果以服务端确认为准。平台 MCP 策略和凭证引用规则随 P2 接入。 |
 | 审计 `/audit` | `GET /audit-events`，按时间、租户及动作筛选。详情引用关联申请、审批、操作与请求编号。 | P1-A 审计契约；后续切片逐步提供事件。审计员只能读取已授权事件。 |
