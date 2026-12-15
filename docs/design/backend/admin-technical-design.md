@@ -2,6 +2,8 @@
 
 **状态：P1 评审草案。** 本文细化 P1-A 身份与租户数据、P1-E 两套后台，以及两者对 P1-B/C/D 的依赖。目标是打通「平台开通租户 → 团队进入工作区 → 打开原生 DSH 会话 → 平台查看运行状态」。页面和 API 行为见 [后台与控制面交互](admin-ui-interaction.md)，实体及数据归属见 [后台数据结构](admin-data-model.md)。本方案按 [SDD 流程](../../../AGENTS.md) 进入功能评审后实施。
 
+P1-A 以[双端 API 契约](../../specs/002-saas-identity-and-tenant-data/api-design.md)和[数据库设计](../../specs/002-saas-identity-and-tenant-data/database-design.md)为准。跨阶段示例里的 `queued` 和 `needs_reconciliation` 在本切片分别对应 `accepted` 和 `outcome_unknown`。会话、容量、维护和制品等后续能力不在首批接口内。
+
 ## 技术选型与部署单元
 
 | 单元 | 首版建议 | 职责与边界 |
@@ -36,7 +38,7 @@ flowchart LR
 
 后台切换 Provider 采用控制面配置修订和异步操作，不修改两份 OpenAPI、前端构建产物、DSH 工具 schema 或 Consumer 代码。平台后台负责注册、预检、发布、灰度、激活和回退，团队后台只能选择平台已发布且授权的档位。通过预检后采用新旧实例并行的滚动激活；新实例通过健康门槛后承接新请求，运行中的 DSH turn、写者租约和执行进程继续使用旧绑定并自然完成排空，因此切换不要求用户停止或重建当前工作。控制面保存旧绑定、新绑定、Provider manifest 摘要、当前阶段和回退点，并在实例上报实际 manifest 后才认为切换生效。只有无法无中断迁移的重大契约升级才需要显式维护窗口和审批，不能静默切换。
 
-HTTP 层负责解析请求、调用应用能力并映射 DTO。业务模块定义各自的契约、事务范围与授权规则，具体 OIDC、存储、Kubernetes 或 DSH 接入由实现方承担。通知、数据库与 SDK 依赖在应用启动时装配。DSH Agent loop、`SessionEvent`、`ctx.skills` 和 `ctx.approval` 由原生 DSH 承载，控制面提供 SaaS 授权、分配与存储能力。职责见 [能力 Seam 设计](capability-seams.md) 和 [DSH 原生运行与恢复](agent-orchestration.md)。
+HTTP 层负责解析请求、调用应用能力并映射 DTO。业务模块定义各自的契约、事务范围与授权规则，具体 OIDC、存储、Kubernetes 或 DSH 接入由实现方承担。通知、数据库与 SDK 依赖在应用启动时装配；P1-A 邀请邮件使用[版本化投递 Service Definition](capability-seams.md) 与部署选择的 Provider，不在业务模块直接调用邮件 SDK。DSH Agent loop、`SessionEvent`、`ctx.skills` 和 `ctx.approval` 由原生 DSH 承载，控制面提供 SaaS 授权、分配与存储能力。职责见 [能力 Seam 设计](capability-seams.md) 和 [DSH 原生运行与恢复](agent-orchestration.md)。
 
 ## API 基路径、身份和数据范围
 

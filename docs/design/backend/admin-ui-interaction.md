@@ -1,6 +1,8 @@
 # 管理后台与控制面交互
 
-状态为评审草案。本文提出 P1 团队使用后台与 SaaS 平台运维后台的页面接口、权限、操作状态和验收场景。P2 预留能力单独标记。页面、组件和视觉令牌见 [前端 DESIGN.md](../frontend/DESIGN.md)，服务归属见 [SaaS 整体设计](saas-architecture.md) 与 [能力 Seam 设计](capability-seams.md)。端点和字段为建议契约，进入实现前按 SDD 确认。实体、租约和读模型见 [后台数据结构设计](admin-data-model.md)。服务装配、请求处理和联调方式见 [后台技术方案](admin-technical-design.md)。
+状态为评审草案。本文提出 P1 团队使用后台与 SaaS 平台运维后台的页面接口、权限、操作状态和验收场景。P2 预留能力单独标记。页面、组件和视觉令牌见 [前端 DESIGN.md](../frontend/DESIGN.md)，服务归属见 [SaaS 整体设计](saas-architecture.md) 与 [能力 Seam 设计](capability-seams.md)。端点和字段为建议契约；P1-A 的评审基线见[功能级 API 设计](../../specs/002-saas-identity-and-tenant-data/api-design.md)，其余能力进入实现前按各自 SDD 确认。实体、租约和读模型见 [后台数据结构设计](admin-data-model.md)。服务装配、请求处理和联调方式见 [后台技术方案](admin-technical-design.md)。
+
+P1-A 以[双端 API 契约](../../specs/002-saas-identity-and-tenant-data/api-design.md)和[数据库设计](../../specs/002-saas-identity-and-tenant-data/database-design.md)为准。跨阶段示例里的 `queued` 和 `needs_reconciliation` 在本切片分别对应 `accepted` 和 `outcome_unknown`。会话、容量、维护和制品等后续能力不在首批接口内。
 
 ## 入口、身份与能力边界
 
@@ -11,7 +13,7 @@
 
 两个应用分别配置回调地址、Cookie 名称、受众或会话用途。Cookie 限定当前主机，使用 `HttpOnly`、`Secure` 和适用的 `SameSite` 策略。每个入口与 API 全程校验会话用途、权限和资源范围，仅提供本应用的同源路由。团队登录凭据对平台路由无效，平台登录凭据对团队路由无效。写请求校验同源与防伪凭据，授权范围内的响应返回 `Cache-Control: no-store`。两端可以使用同一控制面进程，通过各自的路由、权限与读模型消费平台 seam。平台运营读模型只提供租户治理和运行元数据，避免授予对租户内容表或工作区制品的广泛权限。
 
-团队端组织切换提交服务器签发的短期不透明选项。控制面重新验证成员关系并轮换团队会话作用域和防伪凭据。浏览器取消请求、清空缓存、断开订阅，再加载新组织。请求或订阅携带作用域校验值；旧值返回 `409 CONTEXT_CHANGED`，迟到响应按请求代数丢弃。服务端在切换、权限撤销或会话过期后关闭相关订阅。平台端的租户筛选只选择运营投影，平台身份和会话用途保持不变。
+团队端组织切换提交服务器签发的短期不透明选项。控制面重新验证成员关系并轮换团队会话作用域和防伪凭据。浏览器取消请求、清空缓存、断开订阅，再加载新组织。请求或订阅携带作用域校验值；旧值返回 `409 CONTEXT_STALE`，迟到响应按请求代数丢弃。服务端在切换、权限撤销或会话过期后关闭相关订阅。平台端的租户筛选只选择运营投影，平台身份和会话用途保持不变。
 
 <h2 id="api-prefix">API 前缀与转发</h2>
 
@@ -38,7 +40,7 @@
 | --- | --- | --- |
 | 工作台、组织切换 | `GET /overview`、`GET /context`、`GET /context/organizations` | `POST /context/switch` 验证后重新加载组织。 |
 | 工作区、执行与会话 | `GET /workspaces`、`GET /workspaces/:id`、`GET /workspaces/:id/execution`、`GET /sessions`、`GET /sessions/:id` | `POST /workspaces` 创建工作区。`POST /workspaces/:id/actions` 提交授权范围内的排空或维护申请。通过团队会话网关进入 DSH。 |
-| 组织设置 | `GET /members`、`GET /quotas`、`GET /audit-events` | `PATCH /members/:id` 更新成员授权。团队配额页面展示本组织额度与用量。 |
+| 组织设置 | `GET /members`、`GET /quota`、`GET /audit-events` | `PATCH /members/:principalId/role` 更新成员授权。团队配额页面展示本组织额度与用量。 |
 | Skill、插件与运行档位 | `GET /skills`、`GET /skills/:id`、`GET /plugins`、`GET /plugins/:id`、`GET /runtime-profiles` | `POST /skills` 创建条目，`POST /skills/:id/versions` 接纳上传，`POST /skills/:id/actions` 发布或撤销版本。`PATCH /plugins/:id/config` 启用平台允许的版本；`POST /runtime-profiles/:id/activate` 为本组织新会话提交已发布档位的切换操作。 |
 | MCP 工具 | `GET /mcp/connections`、`GET /mcp/tools` | P1 只读。P2 团队策略接口待确认。 |
 | 团队审批与操作 | `GET /approvals`、`GET /approvals/:id`、`GET /operations/:id` | `POST /approvals/:id/decisions` 提交分派给当前角色的 DSH 或团队资源审批。需要平台处置时，团队仅可查询该申请面向团队的状态。 |
@@ -49,19 +51,21 @@
 
 | 页面 | 读取 | 写入与反馈 |
 | --- | --- | --- |
-| 平台身份、租户管理 | `GET /context`、`GET /tenants`、`GET /tenants/:ref` | `POST /tenants` 开通租户，`POST /tenants/:ref/actions` 申请暂停或恢复。 |
-| 全局容量、租户限额 | `GET /capacity`、`GET /tenants/:ref/overview`、`GET /tenants/:ref/quotas` | `PATCH /tenants/:ref/quotas` 调整平台额度。 |
+| 平台身份、租户管理 | `GET /context`、`GET /tenants`、`GET /tenants/:ref` | `POST /tenants` 创建待确认租户，后续治理切片使用 `POST /tenants/:ref/actions` 申请暂停或恢复。 |
+| 全局容量、租户限额 | `GET /capacity`、`GET /tenants/:ref/overview`、`GET /tenants/:ref/workspace-quota` | `PATCH /tenants/:ref/workspace-quota` 调整平台额度。 |
 | 故障、维护、审批 | `GET /incidents`、`GET /approvals`、`GET /approvals/:id`、`GET /operations/:id` | `POST /tenants/:ref/maintenance` 提交维护申请，`POST /approvals/:id/decisions` 提交平台审批。 |
 | Provider 与运行配置 | `GET /providers`、`GET /providers/:id`、`GET /provider-bindings`、`GET /provider-switches/:id` | `POST /providers/:id/preflight` 预检；`POST /provider-bindings` 创建不可变配置修订；`POST /provider-bindings/:id/activate` 提交灰度或切换操作；`POST /provider-switches/:id/actions` 中止或回退。 |
+| 运行质量与 Trace（规划项） | `GET /runs`、`GET /runs/:id/summary`、`GET /runs/:id/trace`、`GET /quality/metrics`、`GET /evaluations/:id` | `POST /runs/:id/replays` 创建受授权的只读/隔离回放操作；`POST /evaluations` 提交离线评测；`POST /rollouts/:id/actions` 灰度暂停或回退。正文读取使用单独权限和短时授权，不在普通列表响应中返回。 |
 | 发布与集成治理 | `GET /catalog/releases`、`GET /catalog/releases/:id` | `POST /catalog/releases` 登记平台制品版本，`POST /catalog/releases/:id/actions` 发布或撤销。P2 平台 MCP 管理接口待确认。 |
 | 平台审计 | `GET /audit-events` | 审计查询只读。 |
 
 平台运营 API 只返回平台操作所需字段。团队端从同一操作取得按团队权限生成的公开摘要。两端重复出现的 `/approvals`、`/operations` 和 `/audit-events` 各自校验应用作用域；操作引用或审批 ID 无法跨应用授权。
+运行质量与 Trace 端点为设计占位，须由单独的 SDD PRD/API/database 设计定稿。平台默认只取得聚合指标与脱敏元数据；租户正文不进入平台运营投影。回放和评测是异步操作，按主体、tenant、run、样本授权；Trace ID 不是授权凭证。
 
 ## 响应、状态和一致性
 
 - **列表与快照。** 列表使用游标分页，游标绑定当前作用域和筛选条件。容量投影返回采样时间和数据新鲜度，区分期望、就绪、正在排空和等待原因。缺失数据以空值表示，UI 显示「暂无数据」。初版按页面轮询异步操作，页面隐藏或离开后停止轮询，遇限流遵守 `Retry-After`。
-- **更新与去重。** 修改成员、配额、插件及 Provider 配置，以及依赖资源现状的动作先读取版本，再发送 `If-Match`。版本冲突返回 `412 VERSION_MISMATCH`。对异步动作、审批答复、Provider 切换和制品创建使用 `Idempotency-Key`。先检查当前授权，再按同一身份、作用域、端点和请求摘要返回已记录结果，新请求才检查资源版本并写入。键相同但内容改变返回 `409`。状态不允许的转换同样返回 `409`，并提示刷新。
+- **更新与去重。** 修改成员、配额、插件及 Provider 配置，以及依赖资源现状的动作先读取版本，再发送 `If-Match`。版本冲突返回 `412 VERSION_MISMATCH`。对异步动作、审批答复、Provider 切换和制品创建使用 `Idempotency-Key`。其唯一作用域为已认证主体、入口 audience、组织或固定平台作用域、HTTP 方法/端点和幂等键；数据库只保存幂等键的带版本摘要，并另存规范化请求指纹。先检查当前授权，再以相同键和相同指纹返回已记录结果；相同作用域内同键但指纹不同返回 `409`。新键才继续检查资源版本并写入。状态不允许的转换同样返回 `409`，并提示刷新。
 - **操作回执。** 异步接口以 `202` 和 `operationId` 表示已接纳。`GET /operations/:id` 返回 `pending_approval`、`queued`、`running`、`succeeded`、`failed`、`cancelled` 或 `needs_reconciliation`，附公开摘要、更新时间和可用动作。Provider 切换详情还显示目标 seam、旧/新绑定修订、预检、灰度、排空和激活状态。`succeeded` 以能力 Provider 确认完成且目标实例上报匹配 manifest 为准。SSH 失联且结果未知时进入待核对状态，用户刷新页面或重发同一个请求只取得既有状态。
 - **错误与投影。** 错误结构包含 `code`、`message`、`requestId`，字段校验可返回 `fieldErrors`。登录失效返回 `401`，可公开的权限拒绝返回 `403`，对象不存在或当前身份无权知道其存在时返回 `404`。租户隔离、控制面故障与资源耗尽分别映射为安全的摘要。详情只返回 UI 可展示字段，日志、密钥、SSH 地址及原始 Kubernetes 对象留在服务端。
 

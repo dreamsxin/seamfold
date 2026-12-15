@@ -1,0 +1,21 @@
+--- a/packages/ssh/ssh/src/helper.ts
++++ b/packages/ssh/ssh/src/helper.ts
+@@ -28 +28,8 @@
+-async function services() {
++export interface HelperServices {
++  readonly ctx: Context
++  close(): Promise<void>
++}
++
++export type HelperServicesFactory = () => Promise<HelperServices>
++
++async function services(): Promise<HelperServices> {
+@@ -56 +63,4 @@
+-export async function runSshHelper(transport: HelperTransport): Promise<void> {
++export async function runSshHelper(
++  transport: HelperTransport,
++  createServices: HelperServicesFactory = services,
++): Promise<void> {
+@@ -59 +69 @@
+-  const runtime = await services()
++  const runtime = await createServices()

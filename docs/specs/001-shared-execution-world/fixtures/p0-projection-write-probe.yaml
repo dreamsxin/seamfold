@@ -1,0 +1,52 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: seamfold-p0-write-probe-20261211
+  labels:
+    seamfold.run: p0-write-probe-20261211
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: no-network
+  namespace: seamfold-p0-write-probe-20261211
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: projection-write-evidence
+  namespace: seamfold-p0-write-probe-20261211
+  labels:
+    seamfold.run: p0-write-probe-20261211
+spec:
+  runtimeClassName: gvisor
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    fsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: probe
+      image: seamfold-p0-write-probe:20261211-extended
+      imagePullPolicy: Never
+      command: [sh, -ec, 'cd /workspace; for name in pwrite-same mmap-same mmap-change mmap-same-no-sync mmap-open-only mmap-sync-only open-only recreated untouched; do printf a > "$name"; done; exec sleep 420']
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - name: projection
+          mountPath: /workspace
+  volumes:
+    - name: projection
+      emptyDir:
+        sizeLimit: 8Mi

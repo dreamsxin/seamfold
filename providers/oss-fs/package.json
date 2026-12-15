@@ -1,0 +1,37 @@
+{
+  "name": "@seamfold/provider-oss-fs",
+  "private": true,
+  "type": "module",
+  "description": "Versioned OSS workspace storage seam for the DSH filesystem provider",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./src/*": "./src/*",
+    "./dsh-filesystem": {
+      "types": "./src/dsh-filesystem.ts",
+      "default": "./src/dsh-filesystem.ts"
+    },
+    "./dsh-projected-execution": {
+      "types": "./src/dsh-projected-execution.ts",
+      "default": "./src/dsh-projected-execution.ts"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-fs": "0.2.3-alpha.4",
+    "@deepseek-ai/cordis": "4.2.0-alpha.3",
+    "@deepseek-ai/schemastery": "3.20.0-alpha.3",
+    "@deepseek-ai/dsh-fs-patch": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-sandbox": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-subprocess": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-subprocess-local": "0.2.3-alpha.4"
+  },
+  "scripts": {
+    "test": "node --test tests/oss-preflight.test.mjs tests/oss-workspace-store.test.ts tests/workspace-execution-supervisor.test.ts",
+    "test:oss": "node --test tests/oss-live.test.mjs"
+  },
+  "devDependencies": {
+    "ali-oss": "6.23.0"
+  }
+}

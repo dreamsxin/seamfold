@@ -1,0 +1,1900 @@
+openapi: 3.1.0
+info:
+  title: Seamfold P1-A team
+  version: 1.0.0
+  description: 浏览器同源 JSON 接口。部署时整体替换 /seamfold 前缀。OIDC 导航独立于本 API。所有响应均禁止缓存。写操作另验证同源 Origin。
+servers:
+  - url: /seamfold/api/v1/team
+security:
+  - TeamSession: []
+paths:
+  /context:
+    get:
+      operationId: teamGetContext
+      summary: 读取登录上下文
+      description: 权限要求为 团队登录主体。
+      responses:
+        "200":
+          description: 读取登录上下文
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+            X-CSRF-Token:
+              required: true
+              description: 仅供当前会话的同源写操作使用
+              schema:
+                type: string
+                minLength: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Context"
+              example:
+                audience: team
+                contextVersion: cv_02
+                activeOrganization:
+                  id: org_01
+                  displayName: 示例团队
+                  role: org_admin
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /session/logout:
+    post:
+      operationId: teamLogout
+      summary: 退出当前入口
+      description: 权限要求为 团队登录主体。
+      responses:
+        "204":
+          description: 退出当前入口
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+  /operations/{operationId}:
+    get:
+      operationId: teamGetOperation
+      summary: 查询操作结果
+      description: 权限要求为 当前组织管理员或有权查看该操作的成员。
+      responses:
+        "200":
+          description: 查询操作结果
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Operation"
+              example:
+                operationId: op_01
+                state: outcome_unknown
+                updatedAt: 2026-12-14T04:00:00Z
+                reasonCode: DELIVERY_UNKNOWN
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/Context"
+  /profile:
+    get:
+      operationId: teamGetProfile
+      summary: 查看本人资料
+      description: 权限要求为 团队登录主体。
+      responses:
+        "200":
+          description: 查看本人资料
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+              example:
+                principalId: usr_01
+                displayName: 示例成员
+                verifiedEmail: member@example.invalid
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /context/organizations:
+    get:
+      operationId: teamListOrganizations
+      summary: 列出本人有效组织
+      description: 权限要求为 团队登录主体。
+      responses:
+        "200":
+          description: 列出本人有效组织
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrganizationOptionPage"
+              example:
+                items:
+                  - id: org_01
+                    displayName: 示例团队
+                    role: org_admin
+                    option: choice_01
+                nextCursor: null
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+  /context/switch:
+    post:
+      operationId: teamSwitchOrganization
+      summary: 切换到有效组织
+      description: 权限要求为 团队登录主体。
+      responses:
+        "200":
+          description: 切换到有效组织
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Context"
+              example:
+                audience: team
+                contextVersion: cv_02
+                activeOrganization:
+                  id: org_01
+                  displayName: 示例团队
+                  role: org_admin
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+                OPTION_INVALID:
+                  value:
+                    code: OPTION_INVALID
+                    requestId: req_01
+                    message: 请核对当前状态
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SwitchRequest"
+            example:
+              option: choice_01
+              expectedContextVersion: cv_01
+  /invitations/accept:
+    post:
+      operationId: teamAcceptInvitation
+      summary: 确认加入组织
+      description: 权限要求为 团队登录主体。须匹配团队登录提供的已验证邮箱。仅在本人确认后提交。
+      responses:
+        "200":
+          description: 确认加入组织
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Context"
+              example:
+                audience: team
+                contextVersion: cv_02
+                activeOrganization:
+                  id: org_01
+                  displayName: 示例团队
+                  role: org_admin
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+                INVITATION_INVALID_OR_USED:
+                  value:
+                    code: INVITATION_INVALID_OR_USED
+                    requestId: req_01
+                    message: 邀请不可用
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Acceptance"
+            example:
+              token: example-only
+              expectedContextVersion: cv_01
+  /quota:
+    get:
+      operationId: teamGetQuota
+      summary: 查看本组织工作区数量及上限
+      description: 权限要求为 org_admin。
+      responses:
+        "200":
+          description: 查看本组织工作区数量及上限
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quota"
+              example:
+                limit: 5
+                used: 0
+                updatedAt: 2026-12-14T04:00:00Z
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/Context"
+  /members:
+    get:
+      operationId: teamListMembers
+      summary: 列出有效成员
+      description: 权限要求为 org_admin。
+      responses:
+        "200":
+          description: 列出有效成员
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberPage"
+              example:
+                items:
+                  - principalId: usr_01
+                    displayName: 示例成员
+                    verifiedEmail: member@example.invalid
+                    role: member
+                    version: "1"
+                nextCursor: null
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/Context"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+  /members/{principalId}/role:
+    patch:
+      operationId: teamChangeRole
+      summary: 修改成员角色
+      description: 权限要求为 org_admin。
+      responses:
+        "200":
+          description: 修改成员角色
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+            ETag:
+              required: true
+              description: 当前资源强版本
+              schema:
+                type: string
+                minLength: 1
+              example: '"1"'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+              example:
+                principalId: usr_01
+                displayName: 示例成员
+                verifiedEmail: member@example.invalid
+                role: member
+                version: "1"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                LAST_ADMIN:
+                  value:
+                    code: LAST_ADMIN
+                    requestId: req_01
+                    message: 请核对当前状态
+                ROLE_CONFLICT:
+                  value:
+                    code: ROLE_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+                IDEMPOTENCY_CONFLICT:
+                  value:
+                    code: IDEMPOTENCY_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "412":
+          $ref: "#/components/responses/Stale"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: principalId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/Context"
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/RetryKey"
+        - $ref: "#/components/parameters/Match"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeRole"
+            example:
+              role: member
+  /members/{principalId}:
+    delete:
+      operationId: teamRemoveMember
+      summary: 撤销成员关系和工作区授权
+      description: 权限要求为 org_admin。
+      responses:
+        "204":
+          description: 撤销成员关系和工作区授权
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                LAST_ADMIN:
+                  value:
+                    code: LAST_ADMIN
+                    requestId: req_01
+                    message: 请核对当前状态
+                ROLE_CONFLICT:
+                  value:
+                    code: ROLE_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+                IDEMPOTENCY_CONFLICT:
+                  value:
+                    code: IDEMPOTENCY_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "412":
+          $ref: "#/components/responses/Stale"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: principalId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/Context"
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/RetryKey"
+        - $ref: "#/components/parameters/Match"
+  /member-invitations:
+    get:
+      operationId: teamListInvitations
+      summary: 查看成员邀请记录
+      description: 权限要求为 org_admin。
+      responses:
+        "200":
+          description: 查看成员邀请记录
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationPage"
+              example:
+                items:
+                  - id: invite_01
+                    role: member
+                    state: pending_delivery
+                    expiresAt: 2026-12-21T04:00:00Z
+                    recipientEmail: member@example.invalid
+                    version: "1"
+                nextCursor: null
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/Context"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+    post:
+      operationId: teamInviteMember
+      summary: 邀请成员或其他管理员
+      description: 权限要求为 org_admin。
+      responses:
+        "202":
+          description: 已接纳。按 statusUrl 查询投递进展。
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Receipt"
+              example:
+                operationId: op_01
+                state: accepted
+                statusUrl: /seamfold/api/v1/team/operations/op_01
+                invitation:
+                  id: invite_01
+                  state: pending_delivery
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                INVITATION_CONFLICT:
+                  value:
+                    code: INVITATION_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+                IDEMPOTENCY_CONFLICT:
+                  value:
+                    code: IDEMPOTENCY_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/Context"
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/RetryKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InviteMember"
+            example:
+              recipientEmail: member@example.invalid
+              role: member
+  /member-invitations/{inviteId}:
+    delete:
+      operationId: teamRevokeInvite
+      summary: 撤销未接受的邀请
+      description: 权限要求为 org_admin。
+      responses:
+        "204":
+          description: 撤销未接受的邀请
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                INVITATION_CONFLICT:
+                  value:
+                    code: INVITATION_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+                IDEMPOTENCY_CONFLICT:
+                  value:
+                    code: IDEMPOTENCY_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "412":
+          $ref: "#/components/responses/Stale"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: inviteId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/Context"
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/RetryKey"
+        - $ref: "#/components/parameters/Match"
+  /workspaces:
+    get:
+      operationId: teamListWorkspaces
+      summary: 列出可见工作区记录
+      description: 权限要求为 组织管理员或获 workspace.view 的成员。
+      responses:
+        "200":
+          description: 列出可见工作区记录
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspacePage"
+              example:
+                items:
+                  - id: ws_01
+                    displayName: 示例工作区
+                    state: active
+                    version: "1"
+                    createdAt: 2026-12-14T04:00:00Z
+                nextCursor: null
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/Context"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+    post:
+      operationId: teamCreateWorkspace
+      summary: 创建工作区记录
+      description: 权限要求为 org_admin。
+      responses:
+        "201":
+          description: 创建工作区记录
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+            ETag:
+              required: true
+              description: 当前资源强版本
+              schema:
+                type: string
+                minLength: 1
+              example: '"1"'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Workspace"
+              example:
+                id: ws_01
+                displayName: 示例工作区
+                state: active
+                version: "1"
+                createdAt: 2026-12-14T04:00:00Z
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                WORKSPACE_QUOTA_EXCEEDED:
+                  value:
+                    code: WORKSPACE_QUOTA_EXCEEDED
+                    requestId: req_01
+                    message: 请核对当前状态
+                IDEMPOTENCY_CONFLICT:
+                  value:
+                    code: IDEMPOTENCY_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/Context"
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/RetryKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewWorkspace"
+            example:
+              displayName: 示例工作区
+  /workspaces/{workspaceId}:
+    get:
+      operationId: teamGetWorkspace
+      summary: 查看工作区元数据
+      description: 权限要求为 组织管理员或获 workspace.view 的成员。
+      responses:
+        "200":
+          description: 查看工作区元数据
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+            ETag:
+              required: true
+              description: 当前资源强版本
+              schema:
+                type: string
+                minLength: 1
+              example: '"1"'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Workspace"
+              example:
+                id: ws_01
+                displayName: 示例工作区
+                state: active
+                version: "1"
+                createdAt: 2026-12-14T04:00:00Z
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/Context"
+  /workspaces/{workspaceId}/grants:
+    get:
+      operationId: teamListGrants
+      summary: 读取工作区授权与工作区版本
+      description: 权限要求为 org_admin。
+      responses:
+        "200":
+          description: 读取工作区授权与工作区版本
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+            ETag:
+              required: true
+              description: 当前资源强版本
+              schema:
+                type: string
+                minLength: 1
+              example: '"1"'
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrantEntryPage"
+              example:
+                items:
+                  - principalId: usr_01
+                    permission: workspace.view
+                nextCursor: null
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/Context"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+  /workspaces/{workspaceId}/grants/{principalId}:
+    put:
+      operationId: teamGrantView
+      summary: 授予元数据查看权
+      description: 权限要求为 org_admin。
+      responses:
+        "204":
+          description: 授予元数据查看权
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+            ETag:
+              required: true
+              description: 当前资源强版本
+              schema:
+                type: string
+                minLength: 1
+              example: '"1"'
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                IDEMPOTENCY_CONFLICT:
+                  value:
+                    code: IDEMPOTENCY_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "412":
+          $ref: "#/components/responses/Stale"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: principalId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/Context"
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/RetryKey"
+        - $ref: "#/components/parameters/Match"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Grant"
+            example:
+              permission: workspace.view
+    delete:
+      operationId: teamRevokeView
+      summary: 撤销元数据查看权
+      description: 权限要求为 org_admin。
+      responses:
+        "204":
+          description: 撤销元数据查看权
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+            ETag:
+              required: true
+              description: 当前资源强版本
+              schema:
+                type: string
+                minLength: 1
+              example: '"1"'
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/Missing"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                IDEMPOTENCY_CONFLICT:
+                  value:
+                    code: IDEMPOTENCY_CONFLICT
+                    requestId: req_01
+                    message: 请核对当前状态
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "412":
+          $ref: "#/components/responses/Stale"
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - name: workspaceId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - name: principalId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/Context"
+        - $ref: "#/components/parameters/CSRF"
+        - $ref: "#/components/parameters/RetryKey"
+        - $ref: "#/components/parameters/Match"
+  /audit-events:
+    get:
+      operationId: teamListAudit
+      summary: 查询团队审计摘要
+      description: 权限要求为 组织管理员或限本人及获授权工作区事件的成员。
+      responses:
+        "200":
+          description: 查询团队审计摘要
+          headers:
+            Cache-Control:
+              description: 禁止存储
+              required: true
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditEventPage"
+              example:
+                items:
+                  - actorRef: usr_01
+                    action: invitation.create
+                    resourceRef: invite_01
+                    result: accepted
+                    occurredAt: 2026-12-14T04:00:00Z
+                    requestId: req_01
+                    operationId: op_01
+                nextCursor: null
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: 冲突，按 code 处理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                CONTEXT_STALE:
+                  value:
+                    code: CONTEXT_STALE
+                    requestId: req_01
+                    message: 请核对当前状态
+        "429":
+          $ref: "#/components/responses/Limited"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+      parameters:
+        - $ref: "#/components/parameters/Context"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+components:
+  securitySchemes:
+    TeamSession:
+      type: apiKey
+      in: cookie
+      name: __Host-sf-team
+      description: Secure, HttpOnly, SameSite=Lax, Path=/，禁止 Domain
+  parameters:
+    CSRF:
+      in: header
+      name: X-CSRF-Token
+      required: true
+      description: 取自本入口 GET /context 响应头
+      schema:
+        type: string
+        minLength: 1
+    RetryKey:
+      in: header
+      name: Idempotency-Key
+      required: true
+      description: 同一逻辑操作沿用原键
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    Match:
+      in: header
+      name: If-Match
+      required: true
+      description: 目标的强 ETag。工作区授权使用工作区版本。
+      schema:
+        type: string
+        minLength: 1
+        pattern: ^"[1-9][0-9]*"$
+    Context:
+      in: header
+      name: X-Organization-Context-Version
+      required: true
+      description: 当前团队会话作用域版本
+      schema:
+        type: string
+        minLength: 1
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+        minLength: 1
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          minLength: 1
+        message:
+          type: string
+          minLength: 1
+        requestId:
+          type: string
+          minLength: 1
+      required:
+        - code
+        - message
+        - requestId
+    Operation:
+      type: object
+      additionalProperties: false
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          enum:
+            - accepted
+            - running
+            - succeeded
+            - failed
+            - outcome_unknown
+        updatedAt:
+          type: string
+          format: date-time
+        reasonCode:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: "null"
+      required:
+        - operationId
+        - state
+        - updatedAt
+        - reasonCode
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      properties:
+        actorRef:
+          type: string
+          minLength: 1
+        action:
+          type: string
+          minLength: 1
+        resourceRef:
+          type: string
+          minLength: 1
+        result:
+          type: string
+          minLength: 1
+        occurredAt:
+          type: string
+          format: date-time
+        requestId:
+          type: string
+          minLength: 1
+        operationId:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: "null"
+      required:
+        - actorRef
+        - action
+        - resourceRef
+        - result
+        - occurredAt
+        - requestId
+        - operationId
+    Quota:
+      type: object
+      additionalProperties: false
+      properties:
+        limit:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        used:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - limit
+        - used
+        - updatedAt
+    Receipt:
+      type: object
+      additionalProperties: false
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          const: accepted
+        statusUrl:
+          type: string
+          format: uri-reference
+        invitation:
+          type: object
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+              minLength: 1
+            state:
+              type: string
+              enum:
+                - pending_delivery
+                - provider_accepted
+                - delivery_unknown
+                - accepted
+                - expired
+                - revoked
+                - failed
+          required:
+            - id
+            - state
+      required:
+        - operationId
+        - state
+        - statusUrl
+        - invitation
+    Organization:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        role:
+          type: string
+          enum:
+            - org_admin
+            - member
+      required:
+        - id
+        - displayName
+        - role
+    Context:
+      type: object
+      additionalProperties: false
+      properties:
+        audience:
+          type: string
+          const: team
+        contextVersion:
+          type: string
+          minLength: 1
+        activeOrganization:
+          anyOf:
+            - $ref: "#/components/schemas/Organization"
+            - type: "null"
+      required:
+        - audience
+        - contextVersion
+        - activeOrganization
+    Profile:
+      type: object
+      additionalProperties: false
+      properties:
+        principalId:
+          type: string
+          minLength: 1
+        displayName:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: "null"
+        verifiedEmail:
+          anyOf:
+            - type: string
+              format: email
+              maxLength: 254
+            - type: "null"
+      required:
+        - principalId
+        - displayName
+        - verifiedEmail
+    OrganizationOption:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        role:
+          type: string
+          enum:
+            - org_admin
+            - member
+        option:
+          type: string
+          minLength: 1
+      required:
+        - id
+        - displayName
+        - role
+        - option
+    SwitchRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        option:
+          type: string
+          minLength: 1
+        expectedContextVersion:
+          type: string
+          minLength: 1
+      required:
+        - option
+        - expectedContextVersion
+    Acceptance:
+      type: object
+      additionalProperties: false
+      properties:
+        token:
+          type: string
+          minLength: 1
+          writeOnly: true
+        expectedContextVersion:
+          type: string
+          minLength: 1
+      required:
+        - token
+        - expectedContextVersion
+    OrganizationOptionPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrganizationOption"
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: "null"
+      required:
+        - items
+        - nextCursor
+    Member:
+      type: object
+      additionalProperties: false
+      properties:
+        principalId:
+          type: string
+          minLength: 1
+        displayName:
+          anyOf:
+            - type: string
+              minLength: 1
+              maxLength: 120
+              pattern: \S
+            - type: "null"
+        verifiedEmail:
+          anyOf:
+            - type: string
+              format: email
+              maxLength: 254
+            - type: "null"
+        role:
+          type: string
+          enum:
+            - org_admin
+            - member
+        version:
+          type: string
+          minLength: 1
+      required:
+        - principalId
+        - displayName
+        - verifiedEmail
+        - role
+        - version
+    ChangeRole:
+      type: object
+      additionalProperties: false
+      properties:
+        role:
+          type: string
+          enum:
+            - org_admin
+            - member
+      required:
+        - role
+    MemberPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Member"
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: "null"
+      required:
+        - items
+        - nextCursor
+    InviteMember:
+      type: object
+      additionalProperties: false
+      properties:
+        recipientEmail:
+          type: string
+          format: email
+          maxLength: 254
+        role:
+          type: string
+          enum:
+            - org_admin
+            - member
+      required:
+        - recipientEmail
+        - role
+    Invitation:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+        role:
+          type: string
+          enum:
+            - org_admin
+            - member
+        state:
+          type: string
+          enum:
+            - pending_delivery
+            - provider_accepted
+            - delivery_unknown
+            - accepted
+            - expired
+            - revoked
+            - failed
+        expiresAt:
+          type: string
+          format: date-time
+        recipientEmail:
+          anyOf:
+            - type: string
+              format: email
+              maxLength: 254
+            - type: "null"
+        version:
+          type: string
+          minLength: 1
+      required:
+        - id
+        - role
+        - state
+        - expiresAt
+        - recipientEmail
+        - version
+      if:
+        properties:
+          state:
+            type: string
+            enum:
+              - expired
+              - accepted
+              - revoked
+              - failed
+      then:
+        properties:
+          recipientEmail:
+            type: "null"
+    InvitationPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Invitation"
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: "null"
+      required:
+        - items
+        - nextCursor
+    Workspace:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          minLength: 1
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+        state:
+          type: string
+          const: active
+        version:
+          type: string
+          minLength: 1
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - displayName
+        - state
+        - version
+        - createdAt
+    NewWorkspace:
+      type: object
+      additionalProperties: false
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: \S
+      required:
+        - displayName
+    WorkspacePage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Workspace"
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: "null"
+      required:
+        - items
+        - nextCursor
+    Grant:
+      type: object
+      additionalProperties: false
+      properties:
+        permission:
+          type: string
+          const: workspace.view
+      required:
+        - permission
+    GrantEntry:
+      type: object
+      additionalProperties: false
+      properties:
+        principalId:
+          type: string
+          minLength: 1
+        permission:
+          type: string
+          const: workspace.view
+      required:
+        - principalId
+        - permission
+    GrantEntryPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/GrantEntry"
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: "null"
+      required:
+        - items
+        - nextCursor
+    AuditEventPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEvent"
+        nextCursor:
+          anyOf:
+            - type: string
+              minLength: 1
+            - type: "null"
+      required:
+        - items
+        - nextCursor
+  responses:
+    Invalid:
+      description: 请求字段或必需请求头无效
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: INVALID_REQUEST
+            message: 请求字段或必需请求头无效
+            requestId: req_01
+    Unauthorized:
+      description: 请重新登录
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: SESSION_INVALID
+            message: 请重新登录
+            requestId: req_01
+    Forbidden:
+      description: 操作不允许
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: FORBIDDEN
+            message: 操作不允许
+            requestId: req_01
+    Missing:
+      description: 资源不可用
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: NOT_FOUND
+            message: 资源不可用
+            requestId: req_01
+    Conflict:
+      description: 请求与当前状态冲突
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: STATE_CONFLICT
+            message: 请求与当前状态冲突
+            requestId: req_01
+    Stale:
+      description: 请刷新资源版本
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: VERSION_MISMATCH
+            message: 请刷新资源版本
+            requestId: req_01
+    Limited:
+      description: 请稍后再试
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: RATE_LIMITED
+            message: 请稍后再试
+            requestId: req_01
+    Unavailable:
+      description: 服务暂不可用
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: UNAVAILABLE
+            message: 服务暂不可用
+            requestId: req_01

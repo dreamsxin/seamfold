@@ -1,16 +1,26 @@
 # Repository Guidelines
 
+**自主审批与开发授权**　用户于 2026-12-14 授权 AI 助手在本仓库自主起草、复核和批准产品规格、技术方案、架构与安全设计、任务及验收报告，并按已批准范围实施和测试。证据充分时可自审并推进下一阶段，无需逐阶段请求人工确认。记录实际审阅者，严禁将自审写成人工批准、独立审查或远端 PR 批准。
+
+授权不覆盖生产发布、操作真实客户数据、发送真实邀请邮件、吊销凭证、清空 OSS、删除 Sandbox 等外部破坏性操作。此类操作遵循各自的环境授权和适用的独立审批流程。测试、CI、安全检查和分支保护继续有效。
+
+## 接手任务
+
+1. 查看 `git status --short --branch` 和已有差异，区分本次工作、既有修改及未跟踪文件。保留无关内容和用户的暂存选择。
+2. 从[实施准备审查](docs/design/implementation-readiness-review.md)定位功能，再读对应意图、PRD、计划、ADR、设计、任务和最新验收证据。核对批准范围与当前修订，区分候选实验、目标部署和正式发布。
+3. 按任务范围推进。有可复现的失败时先修复、复测。证据不足时记录缺口和受影响步骤，继续不依赖该结论的工作。遇到超出授权或无法自行验证的高风险问题时，说明所需决策。
+
 ## 1. 项目概述
 
 Seamfold 是面向 DSH 兼容 Agent 的 Kubernetes 原生多租户运行时。OSS `ctx.fs` 和沙箱 `ctx.subprocess` 两个 Provider 定义同一个执行世界。`read` 读到的工作区文件，`bash` 必须能在同一租户的沙箱中打开。保留现有模型侧工具及其 schema。
 
-运行时和 SaaS 平台均沿用 DSH 的能力 seam 设计。**所有 Provider（包括平台服务适配器）都必须符合对应的 DSH seam 协议**，非 DSH 系统只能通过适配器接入。由部署配置装配 Provider，后台切换只更改服务端绑定，不改变 Consumer、工具 schema 或前端 API。平台能力明确 Service Definition、Service Provider 和 Consumer，Consumer 通过契约调用。参考 [能力 Seam 设计](docs/design/backend/capability-seams.md)。
+运行时和 SaaS 平台均沿用 DSH 的能力 seam 设计。**所有 Provider 必须符合对应的 DSH seam 协议**：DSH 原生能力实现遵守上游 Service Definition；SaaS 自有能力以 DSH 的 Service Definition/Provider/Consumer 结构定义版本化契约，并通过适配器连接非 DSH 系统。Consumer 不直接依赖基础设施 SDK。由部署配置装配 Provider，后台切换只改变服务端绑定，不改变 Consumer、工具 schema 或前端 API。参考 [能力 Seam 设计](docs/design/backend/capability-seams.md)。
 
 架构和路线图见 [README.md](README.md)，许可证见 [LICENSE](LICENSE)。接口名称沿用 DSH 的大小写，例如 `processPath`。以下是仓库目录约定，按功能逐步建立。完整目录、模块边界和建立顺序见 [项目目录规划](docs/design/project-layout.md)。
 
 | 路径 | 内容 |
 | --- | --- |
-| `docs/specs/<NNN>-<slug>/` | 每个功能的 SDD 产物，示例 `001-oss-workspace/` |
+| `docs/specs/<NNN>-<slug>/` | 每个功能的 SDD 产物，例如 [P0 共享执行工作区](docs/specs/001-shared-execution-world/intent.md) |
 | `docs/design/backend/`、`docs/design/frontend/` | 后端长期设计、前端 `DESIGN.md` |
 | `docs/adr/` | 架构决策记录 |
 | `docs/reference/`、`docs/releases/` | 上游兼容性参考、按 Git 标签归档的发布记录 |
@@ -23,19 +33,29 @@ P0 面向 OSS 工作区与 gVisor 沙箱。P1 的在线工作区方案须通过�
 
 ## 2. SDD 工作流
 
-**SDD（Spec-Driven Development）是唯一允许的功能开发流程。取得规格、适用设计和任务拆分的人工审批后，才能编写实现代码。** 按以下顺序推进，在每个审批点获得明确批准后再进入下一阶段。功能产物默认放在对应的 `docs/specs/<NNN>-<slug>/` 下。下表中的 `/sdd-*` 是阶段名。
+**功能开发只走 SDD（Spec-Driven Development）。** 按表中顺序推进，每个审批点记录结论后才进入下一阶段。功能产物默认存入 `docs/specs/<NNN>-<slug>/`。编号在同一功能目录内追踪，跨功能引用须标明目录或切片。
 
-| 阶段 | 产物 | 人工审批 |
+| 阶段 | 产物和复核重点 | 推进条件 |
 | --- | --- | --- |
-| `/sdd-intent` | `intent.md`，明确目标、范围和非目标 | 必须 |
-| `/sdd-specify` | `prd.md`，以 `REQ-NNN` 标识需求，并为每条需求写明可验证的验收条件（AC），技术选型留到规划阶段 | 必须 |
-| `/sdd-plan` | `plan.md` 和适用的 `docs/adr/` 决策记录，互相链接 | 必须 |
-| `/sdd-design` | 后端变更新增 `design.md`，按变更范围附 `api-design.md` 和 `database-design.md`。前端变更更新 `docs/design/frontend/DESIGN.md`。从 `plan.md` 链接适用产物 | 必须 |
-| `/sdd-tasks` | `tasks.md`，用 `TASK-NNN` 标识可独立验收的任务，并关联需求和测试 | 必须 |
-| `/sdd-implement` | 按已批任务实现代码和测试，按任务提交 | 无独立审批 |
-| `/sdd-verify` | `verify-report.md`，逐条列出 `REQ-NNN` 的验收结果和验证证据 | 必须，通过后方可合并 |
+| `/sdd-intent` | `intent.md` 说明用户、目标、范围、非目标和退出条件 | 范围获批 |
+| `/sdd-specify` | `prd.md` 为每条 `REQ-NNN` 给出可验证的 `AC-NNN`，技术选型留到规划阶段 | 需求和验收条件获批 |
+| `/sdd-plan` | `plan.md` 对照需求比较方案，说明依赖、风险和回退，与适用 ADR 互链 | 计划及适用 ADR 获批 |
+| `/sdd-design` | 后端提交 `design.md`，按范围附 `api-design.md`、`database-design.md` 和 OpenAPI。前端更新 `docs/design/frontend/DESIGN.md`。从计划链接适用产物 | 设计获批，SaaS 完成适用联审 |
+| `/sdd-tasks` | `tasks.md` 为每个 `TASK-NNN` 写明依赖、关联需求和 AC、验收产物与测试 | 依赖可执行，范围内 AC 均有任务覆盖，任务获批 |
+| `/sdd-implement` | 按已批任务实现和测试，同步契约、配置和迁移 | 测试与整体设计符合性审查通过后提交并推送 |
+| `/sdd-verify` | `verify-report.md` 逐条记录验收结果、证据、整体设计审查和遗留风险 | 验收获批且所有适用合并门禁通过 |
 
-`/sdd-quick` 仅用于范围限于单个端点、实体、字段或配置项的琐碎变更。提交不超过 40 行的 `quick-spec.md`，写明范围、设计要点和验收条件。获批后实施，并将验收结果写入 `verify-report.md` 并取得人工审批。涉及 seam 契约、租户路由、凭证处理或执行世界一致性时，必须走完整流程。纯文档维护按文档检查验收。
+### 变更分类
+
+- **纯文档维护**按第 7 节检查并记录语义复核结论。涉及需求、接口、安全语义或验收条件的改动，回到受影响的阶段复核，即使只修改了 Markdown 或 YAML。
+- **快速流程** `/sdd-quick` 仅用于单个端点、实体、字段或配置项的琐碎变更。`quick-spec.md` 不超过 40 行，写清范围、设计要点和验收条件。批准后实施，再复核并批准 `verify-report.md`。涉及 seam 契约、租户路由、凭证处理或执行世界一致性时必须走完整流程。
+
+### 审批与修订
+
+- 记录审阅者、日期、阶段、适用文件及修订、检查证据、结论和遗留风险。AI 自审署名为“AI 助手（依据本授权）”。证据不足或安全问题未解决时标记待决或未通过。不得预先批准下游任务。
+- 可用 Git 提交号或内容摘要定位修订。用 SHA-256 时说明覆盖范围。沿用 P1-A 约定时，单文档取审批章节之前的正文，联审取所列文件全文。统一为 UTF-8、LF，去掉文末空白后补一个换行。可参考[设计联审记录](docs/specs/002-saas-identity-and-tenant-data/design-review.md)。
+- 变更目标、非目标、需求、架构边界、API、数据模型、安全语义或 AC 后，标记受影响的批准，按依赖顺序重新复核。摘要不符时先检查实际差异，保留原审批适用的修订信息。仅更新摘要不能完成复核。
+- 文档冲突以最新经记录批准的功能级规格、设计和 ADR 为准。同步 README、路线图和长期设计，或记录暂不适用的理由。
 
 ## 3. 后端设计
 
@@ -47,7 +67,14 @@ P0 面向 OSS 工作区与 gVisor 沙箱。P1 的在线工作区方案须通过�
 - **并发与失败**。定义版本守卫的来源、`writeText` 和 `editText` 的条件写入及错误，确保 `spawn` 同步返回句柄并可异步完成远程启动。分别定义命令退出、受管进程清理和失联时无法确认的结果。
 - **租户边界**。说明验证后的凭证如何确定租户，以及 control-plane 和 MCP 如何强制执行授权。MCP 工具列表与执行共用所有权检查。
 
-偏离现有 `docs/design/` 或已批准 ADR 时，先在 `docs/adr/` 记录决策并获批，再修改代码。
+### SaaS 接口与数据联审
+
+- 对照 [Team OpenAPI](control-plane/openapi/team.yaml) 和 [Platform OpenAPI](control-plane/openapi/platform.yaml)，逐项核对方法、路径、入口受众、权限、请求头、成功和失败样例。确认每个条件写操作都能从读取接口取得版本，并验证默认及自定义 `apiPrefix`。
+- 将读字段对应到权威记录或授权投影，将写动作对应到事务、约束和审计。核对复合外键、RLS、角色权限、迁移目标与兼容范围。列表、总数、分页游标、详情和操作查询使用一致的授权范围。
+- 分别说明操作接纳、外部 Provider 接纳和业务状态生效的证据。核对幂等键范围、请求指纹、并发冲突、迟到回执与未知结果。结果未知时按原操作核对，遵守对应 seam 的重试条件。
+- 区分静态契约检查与运行验收。设计阶段可校验结构、引用、样例及字段映射。事务并发、真实选路、跨入口隔离和恢复行为由适用的功能测试提供证据。
+
+偏离现有 `docs/design/` 或已批准 ADR 时，先在 `docs/adr/` 记录决策并由 AI 复核批准，再修改代码。
 
 ## 4. 前端设计
 
@@ -57,8 +84,6 @@ P0 面向 OSS 工作区与 gVisor 沙箱。P1 的在线工作区方案须通过�
 - **组件与状态**。列出租户列表、Sandbox 状态、配额和 MCP 工具可见性等组件，覆盖加载、空数据、错误和权限不足状态。
 - **API 对应关系**。为每个视图列出使用的 control-plane 端点。浏览器统一通过 control-plane API 访问数据，禁止直连 OSS、Sandbox 或 Provider。
 - **租户隔离**。由服务端从已验证会话解析租户上下文，禁止在 URL 或客户端状态中保存可篡改的租户身份。切换租户时，使旧租户的缓存失效并丢弃旧请求结果。
-
-从仓库根目录运行 `npx @google/design.md lint docs/design/frontend/DESIGN.md`。
 
 ## 5. 架构与安全约束
 
@@ -78,33 +103,50 @@ P0 面向 OSS 工作区与 gVisor 沙箱。P1 的在线工作区方案须通过�
 | --- | --- | --- |
 | Backend Agent | `providers/`、`control-plane/`、`docs/design/backend/` | `web/` 和前端 `DESIGN.md` 归 Frontend Agent。seam 契约变更须先批准 ADR |
 | Frontend Agent | `web/`、`docs/design/frontend/` | Provider、control-plane 和 MCP 网关后端归 Backend Agent |
-| QA Agent | `**/*.test.ts`、`**/*.spec.ts` | 生产代码由对应实现角色修改 |
+| QA Agent | 各模块的测试文件及 `tests/e2e/` | 生产代码由对应实现角色修改 |
 | Docs Agent | 根目录 `*.md`、`docs/**` | 源代码由对应实现角色修改，功能设计由相应角色确认 |
 
-跨边界变更由 Backend Agent 发起，先提交 ADR 并取得批准，再按角色分派。
+同一助手可按职责先后承担多个角色。跨边界变更由 Backend Agent 发起，先提交 ADR 并由 AI 复核批准，再按角色分派。每个角色遵守表中的修改范围。
 
 ## 7. 验证与合并
 
-仓库文档检查由 `python scripts/check_docs.py` 自动执行，并在每个 Pull Request 的 GitHub Actions 中运行。脚本校验 Markdown 文件的相对链接、锚点、尾随空格和结尾换行；文档变更提交前本地运行该命令及 `git diff --check`。自动检查不能替代内容审查：文档须逐项对照已批准的意图、PRD、设计、ADR 和实施路线，确认没有相互矛盾、越权或未经批准的决策。纯文档变更也要完成 Markdown 预览与设计一致性审查。
+### 本地检查与 CI
 
-功能实施严格按以下门禁顺序推进，不得因为测试通过而跳过架构审查：
+| 适用范围 | 从仓库根目录执行或核对 |
+| --- | --- |
+| Markdown | `python scripts/check_docs.py` 校验相对链接、引用式链接、锚点、越界路径和空白。预览变更，核对术语、状态、范围和审批记录。 |
+| 前端设计系统 | `npx @google/design.md lint docs/design/frontend/DESIGN.md`，分别记录错误和警告。 |
+| OpenAPI | 校验两份契约的结构、引用、请求与响应样例，比较接口表和契约中的方法与路径。记录实际使用的工具及范围。 |
+| P0 离线契约 | `npm --prefix providers/oss-fs test`。实际 OSS 和目标集群验收另需环境授权和独立证据。 |
+| Git 差异 | 暂存前 `git diff --check`，按路径暂存后 `git diff --cached --check`。提交前查看 `git diff --cached --stat` 和实际补丁，确认包含新增文件。 |
 
-1. 按已批准的 `TASK-NNN` 完成实现，运行该功能的单元、契约、集成及适用安全测试。失败时修复并重跑，不提交带失败的结果。
-2. 测试通过后执行**整体设计符合性审查**：对照批准的 intent/PRD、design、ADR 和路线图，检查 seam 契约及 Provider 装配、租户/凭证边界、执行世界一致性、API/数据库迁移、失败与回退语义，以及文档和测试是否同步。逐条列出差异；任何未获批准的设计偏离或安全问题均阻断提交。必要的架构调整先走 SDD/ADR 审批。
-3. 将测试证据和整体设计审查结论写入 `verify-report.md`，通过适用的 CI 与人工门禁后，按已批准任务创建简洁、可审计的 Git 提交，并推送当前功能分支。推送前确认分支、暂存区和提交内容只包含本任务变更；不得误提交其他工作、密钥、凭证或客户数据。CI 失败须修复、重跑并更新报告后再合并。
+[文档工作流](.github/workflows/docs.yml) 在 PR 和推送 `main` 时运行。[P0 离线契约工作流](.github/workflows/p0-contracts.yml) 还会在推送 `codex/**` 时运行。按实际提交号核对远端结果，区分未触发、运行中、失败、通过和无法查询。仓库管理员应将文档检查设为保护分支的必需检查。
 
-每个功能 PR 须完成适用的检查，并将结果纳入 `verify-report.md`。当前仓库尚无构建或测试项目配置；引入可运行模块时，在同一 PR 中记录实际构建、测试和本地运行命令，并接入适用的 CI 门禁。部署示例 `kubectl apply -k deploy/control-plane` 需要相应 manifests 和 Kubernetes 集群。
+自动检查仅覆盖可机械验证的项目。文档 PR 仍须对照最新获批的 SDD、ADR、README 路线图及相关设计进行语义复核，在 [PR 模板](.github/pull_request_template.md) 中记录结论和证据。
 
-- TypeScript 运行 `pnpm typecheck`，Go 在控制面模块运行 `go vet ./...`。前端变更运行项目 lint 和 `DESIGN.md` lint。
+### 功能开发与合并
+
+本地验证、设计审查和远端 CI/PR 依次执行，分别记录结论。
+
+1. 按已批准的 `TASK-NNN` 完成实现，运行单元、契约、集成、迁移及适用安全测试。修复失败并重跑。记录实际执行的命令与结果，不得把未运行的检查标记为通过。
+2. 测试通过后进行**整体设计符合性审查**：逐项对照已批准的 intent/PRD、design、ADR 和路线图，核对需求追踪、DSH seam/Provider 装配、租户与凭证边界、执行世界/API/数据库契约、失败和恢复语义、可观测性及相关文档。审查结果列出证据、未解决差异和结论。任何未批准的偏离或安全问题都阻断推送；需改设计时先取得 SDD/ADR 批准，再实现和重测。
+3. 将每条 AC 的验证证据、整体设计审查清单与结论写入 `verify-report.md`。本地检查通过后，在 `codex/<slug>` 等非保护分支提交并推送，以便运行远端 CI 和 PR 审查。推送前检查分支、暂存区和提交差异，只包含获批范围；禁止把密钥、凭证或客户数据纳入版本库。不得直接推送 `main` 或绕过分支保护。
+4. 推送后等待 CI 完成，并由 AI 复核远端检查和 PR 差异。若存在人工审查意见，按意见评估、修复或记录有依据的不同结论；不得把沉默视为批准。所有必需 CI 检查和适用审批均通过后方可合并；CI 或设计门禁失败时禁止合并。AI 自主审批不授权绕过分支保护、强制合并或伪造 CI 结果。
+
+整体设计审查最低清单：需求/AC 可追踪到实现与测试；Provider 符合对应 DSH seam 且有真实选路证据；权限、租户、密钥与破坏性操作边界未扩大；API、schema、迁移和版本兼容说明同步；并发、超时、取消、重试、结果未知和回退均有明确定义；监控/审计可定位问题；新增限制、风险及后续工作已记录。未受影响项注明“不适用”及原因。
+
+每个功能 PR 将适用检查结果写入 `verify-report.md`。引入新的可运行模块时，在同一 PR 记录实际构建、测试、本地运行命令并接入 CI。
+
+- 仅运行仓库中已配置且适用于变更的命令。TypeScript 模块配置后运行其 typecheck，Go 模块在控制面目录运行 `go vet ./...`；前端运行项目 lint 和 `DESIGN.md` lint。若命令尚不存在，明确标记“未配置/未运行”，不得伪报通过。
 - Provider 契约测试随实现放在 `providers/`。按锁定版本覆盖文件方法与调用策略，包括实际组合启用的过期版本守卫，以及子进程 `spawn` 即时返回句柄、stdio、取消和受管进程清理。
 - 执行世界一致性测试须覆盖同一租户工作区的双向可见。分别验证 `write` 或 `edit` 后经 `bash` 读回，以及 `bash` 创建后经 `read` 读回，并确认各工具实际选用的 Provider。租户边界变更须验证跨租户访问被拒绝。
 - 逐条核对验收条件，记录通过或失败及证据。CI 失败须修复并重跑，全部适用门禁通过后方可合并。
 
-提交标题简短明确，沿用 `Create README.md` 一类的历史风格。大型 PR 先开 issue，并在 PR 中链接 issue、SDD 产物和验证报告。说明受影响的契约和验证结果，界面变更附截图。环境清洗、路径解析、租户路由等安全敏感变更须由第二位审阅者复核。
+提交标题简短明确，沿用 `Create README.md` 一类的历史风格；一次提交聚焦一个任务或可审查的逻辑单元。PR 必须使用仓库模板，链接 issue（大型工作）、SDD 产物和验证报告，说明受影响契约、测试结果、整体设计审查结论、迁移/发布影响和风险。界面变更附截图。环境清洗、路径解析、Provider 切换、租户路由、迁移与授权等安全敏感变更须执行针对性安全检查并在报告中列出证据、威胁和残余风险；AI 自审不得标记为独立审阅。如发现无法自行验证的高风险问题，停止推进并请求用户决策。
 
 ## 8. 日常开发与发版
 
-1. 从 `main` 创建功能分支，分支名可用 `codex/<slug>`。按已批准的 `TASK-NNN` 实现与提交。同一 PR 同步更新受影响的 API 契约、数据库迁移、测试和配置说明。联调使用独立开发数据库与测试凭证。
+1. 新工作从 `main` 创建 `codex/<slug>` 分支。继续已有工作时先核对当前分支、上游和待推送提交。按已批准的 `TASK-NNN` 实现与提交，同一 PR 同步更新受影响的 API 契约、数据库迁移、测试和配置说明。联调使用独立开发数据库与测试凭证。按路径暂存，排除 `node_modules/`、本地私有配置、凭证和无关改动。推送后核对远端分支指向本次提交。
 2. 发版前确认 CI、`verify-report.md` 和适用审阅均已通过。从已合并的提交构建发布产物。发布记录存放在 `docs/releases/<git-tag>.md`，包含 Git 标签（如 `v0.1.0`）、标签指向的构建提交号、镜像摘要、迁移目标、应用支持的 schema 版本范围、已知限制与回退步骤。构建提交确定后归档发布记录。标签继续指向实际构建的提交。
 3. 在预发布环境用同一批产物演练升级、冒烟验证和回退。生产按「数据库兼容迁移 → 控制面 API 与 Worker → 两套前端独立发布」执行。涉及 DSH 或执行环境时，按租户排空并滚动替换，验证会话恢复和工作区可见性后再扩大范围。
 4. 迁移失败或冒烟检查未通过时暂停后续发布。应用回退前确认上一版兼容已迁移的数据库结构、数据和 API。数据库恢复按发布记录中的恢复方案执行，记录结果与恢复依据。

@@ -1,6 +1,6 @@
 # Seamfold SaaS 整体设计
 
-状态为评审草案。本文覆盖面向组织的多租户托管服务，提出数据与扩展管理、DSH 核心扩缩容和 POSIX SSH 执行扩缩容方案。当前上游分析基线为 `0.2.3-alpha.4`，各 Provider 的源码位置和限制见 [DSH 兼容性参考](../../reference/dsh-compatibility.md)。P0 的交付范围见 [共享执行工作区意图](../../specs/001-shared-execution-world/intent.md)。DSH 原生会话、审批及可选工作流的运行边界见 [DSH 原生 Agent 运行与恢复设计](agent-orchestration.md)。
+状态为评审草案。本文覆盖面向组织的多租户托管服务，提出数据与扩展管理、DSH 核心扩缩容和 POSIX SSH 执行扩缩容方案。当前上游分析基线为 `0.2.3-alpha.4`，各 Provider 的源码位置和限制见 [DSH 兼容性参考](../../reference/dsh-compatibility.md)。P0 的交付范围见 [共享执行工作区意图](../../specs/001-shared-execution-world/intent.md)。DSH 原生会话、审批及可选工作流的运行边界见 [DSH 原生 Agent 运行与恢复设计](agent-orchestration.md)。平台运行观测、Agent trace、回放与线上评估见[平台运行观测与 Agent Trace 设计](runtime-observability-tracing.md)（评审草案）。
 
 [团队使用后台](../frontend/team-console.md) 与 [SaaS 平台管理与运维后台](../frontend/platform-console.md) 使用独立 Web 应用、入口和登录会话。团队端面向组织内使用与管理，平台端面向租户治理、发布和运营，仅消费获授权的运营投影。两端通过各自的版本化 API 接入控制面，共用默认的 `/seamfold` 产品前缀。详见 [API 前缀与转发](admin-ui-interaction.md#api-prefix)。
 
@@ -88,6 +88,8 @@ DSH 通过 `ctx.skills` 合并多个 Skill 来源。包中的 `SKILL.md` 提供�
 
 SSH Pod 可以随队列独立扩缩容。控制器负责选择可回收的实例，连接中的 Pod 需要完成排空或故障处置。SSH 服务使用按分配发布的私网地址与主机身份记录，模型、浏览器和租户上传资源接触不到连接凭证。探针须覆盖锁定版本的 SSH 传输、helper、选定 `RuntimeClass` 和 DSH 单次调用文件策略。所需策略无法执行时拒绝分配。 [DSH POSIX SSH 组合][dsh-ssh]
 
+执行池在 P1-C 先测量空闲、回收和重建开销，P3 再评估按 DSH 等待原因回收与提前预热。候选信号、排空门禁与容量对照见[执行沙箱内存回收与唤醒](sandbox-memory-management.md)。
+
 ## 在线工作区与持久化
 
 SaaS 首版建议让文件工具和命令通过配对的 SSH Provider 访问同一个 PVC 中的 `/workspace`。文件同步可见性以在线卷为准。工作区的写入授权和路径校验在执行环境内强制执行，`processPath` 返回该环境的实际路径。OSS 备份以工作区版本记录快照及摘要，快照完成后才发布可恢复指针。
@@ -105,7 +107,7 @@ SaaS 首版建议让文件工具和命令通过配对的 SSH Provider 访问同�
 | P2 | MCP 授权和凭证注入、Skill 共享、扩展版本发布治理。验证跨副本撤销及制品与工具授权。原生子 Agent 和工作流按需求完成兼容性验证后启用。 |
 | P3–P4 | 按负载与成本引入工作区预热、AI Gateway 预算、控制面 HA 和容灾演练。通过压测确定排队、冷启动、会话恢复及备份恢复目标。 |
 
-首轮容量测试应分开压测模型并发和多个工作区的命令突发，采集核心槽位、排队时长、卷挂载时长、SSH 就绪时长、缩容排空时长和每租户用量。确认目标 Kubernetes 发行版、CSI、gVisor 或 Kata 组合后，再以项目 SDD 流程审批版本锁定、存储 ADR 和功能规格。
+首轮容量测试应分开压测模型并发和多个工作区的命令突发，采集核心槽位、排队时长、卷挂载时长、SSH 就绪时长、缩容排空时长和每租户用量。线上运行质量采用[运行观测与 Trace 设计](runtime-observability-tracing.md)提出的指标、脱敏和回放闭环，具体实施切片另走 SDD。确认目标 Kubernetes 发行版、CSI、gVisor 或 Kata 组合后，再以项目 SDD 流程审批版本锁定、存储 ADR 和功能规格。
 
 [dsh-skills]: https://github.com/deepseek-ai/deepseek-harness/blob/da0d9842537f4ce472691d53ad9467eaa5a0b0a8/docs/subsystems/skills.md
 [dsh-plugins]: https://github.com/deepseek-ai/deepseek-harness/blob/da0d9842537f4ce472691d53ad9467eaa5a0b0a8/docs/user/guide/plugin-market.md

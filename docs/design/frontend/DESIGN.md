@@ -113,7 +113,7 @@ components:
 
 ## Colors
 
-用 `canvas` 区分工作区背景，`surface` 承载表格、表单和详情。`primary` 用于当前页面的首要动作。状态通过文字和图标同时表达，颜色补充区分成功、等待、失败与信息。`border` 用于分隔，`control-border` 用于需要清晰边界的交互控件。键盘焦点使用 `focus` 并保留清晰轮廓。
+用 `canvas` 区分工作区背景，`surface` 承载表格、表单和详情。`primary` 用于当前页面的首要动作。状态通过文字和图标同时表达，颜色补充区分成功、等待、失败与信息。`border` 用于分隔，`control-border` 用于需要清晰边界的交互控件。键盘焦点使用 `focus` 并保留清晰轮廓。当前 Google 设计 lint 的组件 schema 不支持边框、outline 和 box-shadow 属性，因此 `border`、`control-border`、`focus` 与 `shadow-ink` 由应用基础 CSS 消费；前端实现落地时须把这些令牌接入基础样式并复跑 lint，不能忽略孤立令牌警告。
 
 ## Typography
 
@@ -144,6 +144,21 @@ components:
 | 审批与操作详情 | 分别呈现申请、授权决定和执行结果；收到接纳回执后显示「已提交」，服务端确认完成后显示终态。 |
 
 状态更新经可访问性实时区域播报，操作无需依赖颜色或悬停。页面专属组件和状态见对应应用的设计说明。
+
+## P1-A Identity and Workspace Metadata Flows
+
+本节只覆盖[双端身份与工作区元数据](../../specs/002-saas-identity-and-tenant-data/api-design.md)。各应用仅调用本入口的同源 API。每次进入先读 `GET /context`。表单只在服务端确认后显示成功。页面刷新凭操作引用重查，禁止自动重提写入。
+
+| 入口与视图 | 对应接口 | 页面行为和异常反馈 |
+| --- | --- | --- |
+| 平台租户列表及详情 | `/tenants`、`/tenants/{tenantId}`、租户下的 `/audit-events` | 管理员和只读审计员查看运营字段。区分无租户、加载失败和无权访问。只读角色没有开通、重发、撤销和额度编辑入口。 |
+| 平台开通与邀请 | `POST /tenants`、租户下的 `/initial-admin-invitations`、`/current` 及指定邀请、`/operations/{operationId}` | 并列展示租户和投递状态。用「已提交」「发送中」「邮件服务已接纳」「待核对」「发送失败」。只有接受邀请后才显示租户已启用。重发前读取最近版本，提示旧邀请将失效，要求重新输入地址。提交后清除地址，详情不回显。 |
+| 团队登录与接受 | `/profile`、`POST /invitations/accept`、两端各自的 `/session/logout` | 在首屏渲染前移除链接片段，凭证只保留在内存。未登录时提示登录后重新打开邮件。本人核对身份后点击「接受邀请」。失效、已用和邮箱不符均显示「邀请不可用」。不接入第三方脚本或录屏。 |
+| 团队组织切换 | `/context/organizations`、`POST /context/switch` | 无成员关系时保留本人资料和邀请入口。切换前禁用旧表单，成功后清除旧组织数据和订阅，刷新上下文后再启用。旧标签收到 `CONTEXT_STALE` 或权限失效后清屏并重新授权。 |
+| 团队成员与权限 | `/members`、`/members/{principalId}/role`、`/members/{principalId}`、`/member-invitations` 及指定邀请、`/audit-events` | 组织管理员管理角色和邀请。移除前提示同时取消工作区授权。最后管理员冲突时保留成员，提示先指定其他管理员。普通成员只见获授权的操作摘要。 |
+| 工作区与额度 | 团队 `/workspaces`、工作区详情及其 `/grants`、`/quota`，平台租户下的 `/workspace-quota` | 成员只见获授权的工作区记录。组织管理员可创建、管理查看授权和查看总量。仅平台管理员能调额。数量已满或版本冲突时保留非敏感输入并刷新当前版本。`active` 显示「记录已创建」，不展示运行入口。 |
+
+表单错误关联字段并移焦首个错误。等待或核对期间用文字和实时区域提示进度，键盘可返回列表。权限撤销时立即清除不可见数据，禁止复用普通刷新时的旧行。窄屏详情与桌面使用同一字段白名单。
 
 ## Do's and Don'ts
 
